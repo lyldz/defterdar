@@ -175,6 +175,7 @@ fun IncomesAndDeductionsSection(
                         }
                         val amountText = "+${formatMoney(inc.amount, privacyMode, cur)}"
                         val subtitle = "${inc.date} · ${inc.category}"
+                        val incomeColor = DefterdarColors.Income
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
                                 CompactIncomeRow(
@@ -182,13 +183,13 @@ fun IncomesAndDeductionsSection(
                                     title = inc.title,
                                     subtitle = subtitle,
                                     amountText = amountText,
-                                    amountColor = DefterdarColors.Income,
+                                    amountColor = incomeColor,
                                     onClick = {
                                         detailTarget = IncomeDetailTarget(
                                             title = inc.title,
                                             subtitle = subtitle,
                                             amountText = amountText,
-                                            amountColor = DefterdarColors.Income,
+                                            amountColor = incomeColor,
                                             onEdit = openEdit,
                                             onDelete = openDelete
                                         )
@@ -238,6 +239,7 @@ fun IncomesAndDeductionsSection(
                         }
                         val amountText = "−${formatMoney(d.amount, privacyMode, cur)}"
                         val subtitle = "${d.date} · ${d.bankName} · ${d.category}"
+                        val expenseColor = DefterdarColors.Expense
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
                                 CompactIncomeRow(
@@ -245,13 +247,13 @@ fun IncomesAndDeductionsSection(
                                     title = d.title,
                                     subtitle = subtitle,
                                     amountText = amountText,
-                                    amountColor = DefterdarColors.Expense,
+                                    amountColor = expenseColor,
                                     onClick = {
                                         detailTarget = IncomeDetailTarget(
                                             title = d.title,
                                             subtitle = subtitle,
                                             amountText = amountText,
-                                            amountColor = DefterdarColors.Expense,
+                                            amountColor = expenseColor,
                                             onEdit = openEdit,
                                             onDelete = openDelete
                                         )
