@@ -77,7 +77,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.18"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.20"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
@@ -94,9 +94,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          name: "Defterdar ${{ github.ref_name }} — Üst Başlık & Sürüm Etiketi"
+          name: "Defterdar ${{ github.ref_name }}"
           body: |
-            Defterdar ${{ github.ref_name }} Güncellemesi:
-            - **Yeni Üst Başlık:** Ana üst barda logo, **Defterdar** adı ve yüklü sürüm etiketi gösterilir; dönem seçici hemen altındadır.
+            Yeni imza anahtarıyla ilk sürüm. Eski uygulama kaldırılıp bu APK kurulmalıdır.
+            Çevrimdışı kuyruk ve eşzamanlı kayıt düzeltmeleri içerir.
           files: defterdar-*.apk
           make_latest: true
