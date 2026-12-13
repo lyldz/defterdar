@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -88,15 +89,8 @@ fun DefterdarApp(
     val ui by vm.uiState.collectAsStateWithLifecycle()
     val reducedMotion = LocalReducedMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val addDraft = remember { AddSheetDraft() }
     var showCycleSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
-
-    LaunchedEffect(ui.entryModeVersion) {
-        if (ui.entryModeVersion > 0) {
-            addDraft.applyEntryMode(ui.initialEntryMode)
-        }
-    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -186,10 +180,25 @@ fun DefterdarApp(
         return
     }
 
-    // Sistem geri tuşu: açık + panelini kapat, değilse Özet sekmesine dön
+    // Taslak yalnız kilit açık oturumun ömrüne bağlıdır; kilitlenince/kullanıcı değişince tamamen sıfırlanır.
+    val addDraft = remember { AddSheetDraft() }
+    DisposableEffect(Unit) {
+        onDispose {
+            addDraft.resetAll()
+            vm.closeAddSheet()
+        }
+    }
+
+    LaunchedEffect(ui.entryModeVersion) {
+        if (ui.entryModeVersion > 0) {
+            addDraft.applyEntryMode(ui.initialEntryMode)
+        }
+    }
+
+    // Sistem geri tuşu: açık + panelini kapat (kayıt sürerken engelle), değilse Özet sekmesine dön
     BackHandler(enabled = ui.isAddSheetOpen || ui.activeTab != DefterdarTab.OVERVIEW) {
         if (ui.isAddSheetOpen) {
-            vm.closeAddSheet()
+            if (!addDraft.isSaving) vm.closeAddSheet()
         } else {
             vm.selectTab(DefterdarTab.OVERVIEW)
         }
@@ -204,7 +213,11 @@ fun DefterdarApp(
                 privacyMode = ui.privacyMode,
                 onCycleClick = { showCycleSheet = true },
                 onTogglePrivacy = { vm.togglePrivacy() },
-                onLockClick = { vm.lockNow() }
+                onLockClick = {
+                    addDraft.resetAll()
+                    vm.closeAddSheet()
+                    vm.lockNow()
+                }
             )
         },
         bottomBar = {
@@ -554,11 +567,14 @@ fun DefterdarApp(
         }
     }
 
-    // + Hızlı Ekleme Paneli (taslak addDraft içinde saklanır; yanlışlıkla aşağı çekilince kaybolmaz)
+    // + Hızlı Ekleme Paneli (taslak addDraft içinde saklanır; kayıt sürerken kapanmaz ve kayıt panel ömründen bağımsız tamamlanır)
     if (ui.isAddSheetOpen) {
-        val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val addSheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { next -> !(addDraft.isSaving && next == SheetValue.Hidden) }
+        )
         ModalBottomSheet(
-            onDismissRequest = { vm.closeAddSheet() },
+            onDismissRequest = { if (!addDraft.isSaving) vm.closeAddSheet() },
             sheetState = addSheetState,
             containerColor = DefterdarColors.SurfaceCard,
             shape = DefterdarCorners.TopSheetShape
@@ -572,6 +588,7 @@ fun DefterdarApp(
                 AddPanelSheet(
                     snapshot = ui.snapshot,
                     draft = addDraft,
+                    saveScope = scope,
                     onSaved = { msg ->
                         vm.closeAddSheet()
                         showFeedback(msg)

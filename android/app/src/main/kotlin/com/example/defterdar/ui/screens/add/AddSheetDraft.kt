@@ -28,6 +28,7 @@ class AddSheetDraft {
     var activeKind by mutableStateOf(AddEntryKind.EXPENSE)
     var showReceiptScanner by mutableStateOf(false)
     var defaultsInitialized by mutableStateOf(false)
+    var isSaving by mutableStateOf(false)
 
     // Harcama taslağı
     var expenseDate by mutableStateOf(todayIso())
@@ -169,5 +170,66 @@ class AddSheetDraft {
         cardBankName = ""
         cardName = ""
         cardMinAmount = ""
+    }
+
+    /** Kilitlenince veya kullanıcı değişince tüm taslak ve taranan fiş verilerini sıfırlar. */
+    fun resetAll() {
+        activeKind = AddEntryKind.EXPENSE
+        showReceiptScanner = false
+        defaultsInitialized = false
+        isSaving = false
+
+        expenseDate = todayIso()
+        expenseAmount = ""
+        expenseCategory = "Market"
+        expenseMerchant = ""
+        expenseNote = ""
+        expenseIsSahsi = false
+        expenseIsNakit = false
+        expenseCardId = ""
+        expenseIsTasOcagi = false
+        expenseRepeat = false
+
+        parsedResult = null
+        parsedItems = emptyList()
+        parsedMerchant = ""
+        parsedDate = todayIso()
+        parsedPayment = "Kredi Kartı"
+        parseError = ""
+        previewVersion = 0
+
+        incomeSub = 0
+        incomeTitle = "Aylık Maaş"
+        incomeGross = ""
+        incomeDeduction = ""
+        incomeNet = ""
+        incomeKmh = "0"
+        incomeBank = "Maaş Bankası"
+        incomeAmount = ""
+        incomeDate = todayIso()
+        incomeCategory = ""
+        deductionCategory = ""
+        incomeRepeat = false
+
+        billSub = 0
+        billDate = todayIso()
+        billType = "Elektrik Faturası"
+        billInstitution = ""
+        billAmount = ""
+        billNotes = ""
+        billRepeat = false
+        aidatMonth = currentMonthIso()
+        aidatAmount = ""
+        aidatPaid = false
+
+        debtSub = 0
+        debtCreditor = ""
+        debtAssetType = "gram_24"
+        debtAmount = ""
+        debtNotes = ""
+        cardBankName = ""
+        cardName = ""
+        cardMinAmount = ""
+        cardDueDate = todayIso()
     }
 }

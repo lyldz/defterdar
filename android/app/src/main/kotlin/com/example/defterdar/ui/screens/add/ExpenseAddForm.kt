@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +53,7 @@ import com.example.defterdar.ui.theme.DefterdarSpacing
 import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.abs
@@ -62,14 +62,13 @@ import kotlin.math.abs
 fun ExpenseAddForm(
     snapshot: LedgerSnapshot,
     draft: AddSheetDraft,
-    isSaving: Boolean,
-    setSaving: (Boolean) -> Unit,
+    saveScope: CoroutineScope,
     onOpenScanner: () -> Unit,
     onSaved: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
     val cur = snapshot.settings.currency
+    val isSaving = draft.isSaving
 
     var errorMsg by remember { mutableStateOf("") }
     var showCategoryDialog by remember { mutableStateOf(false) }
@@ -110,8 +109,8 @@ fun ExpenseAddForm(
         val effectivePayment = if (draft.expenseIsNakit) "Nakit / Banka Hesabı" else "Kredi Kartı"
         val effectiveCardId = if (draft.expenseIsNakit) "" else draft.expenseCardId
 
-        scope.launch {
-            setSaving(true)
+        saveScope.launch {
+            draft.isSaving = true
             errorMsg = ""
             val requestId = UUID.randomUUID().toString()
             val result = DefterdarApi.addExpenseWithResult(
@@ -145,7 +144,7 @@ fun ExpenseAddForm(
                             message = "Harcama kaydedildi; ancak tekrar kuralı kaydedilemedi."
                         }
                     }
-                    setSaving(false)
+                    draft.isSaving = false
                     draft.clearExpenseAfterSave()
                     onSaved(message)
                 }
@@ -164,13 +163,13 @@ fun ExpenseAddForm(
                         isTasOcagi = draft.expenseIsTasOcagi,
                         cardId = effectiveCardId
                     )
-                    setSaving(false)
+                    draft.isSaving = false
                     draft.clearExpenseAfterSave()
                     onSaved("Sunucuya ulaşılamadı; harcama çevrimdışı kuyruğa alındı.")
                 }
 
                 is ExpenseAddResult.Rejected -> {
-                    setSaving(false)
+                    draft.isSaving = false
                     errorMsg = result.message
                 }
             }
@@ -344,9 +343,9 @@ fun ExpenseAddForm(
             TextButton(
                 enabled = !isSaving,
                 onClick = {
-                    if (isSaving) return@TextButton
-                    scope.launch {
-                        setSaving(true)
+                    if (draft.isSaving) return@TextButton
+                    saveScope.launch {
+                        draft.isSaving = true
                         val ok = DefterdarApi.addExpense(
                             date = draft.expenseDate.ifBlank { todayIso() },
                             merchant = draft.expenseMerchant.ifBlank { "Market" },
@@ -357,7 +356,7 @@ fun ExpenseAddForm(
                             paymentMethod = if (draft.expenseIsNakit) "Nakit / Banka Hesabı" else "Kredi Kartı",
                             isTasOcagi = false
                         )
-                        setSaving(false)
+                        draft.isSaving = false
                         if (ok) onSaved("1 Poşet eklendi.") else errorMsg = "Poşet eklenemedi."
                     }
                 }

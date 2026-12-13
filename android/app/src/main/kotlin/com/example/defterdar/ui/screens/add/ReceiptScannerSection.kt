@@ -59,6 +59,7 @@ import com.example.defterdar.ui.theme.DefterdarSpacing
 import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
@@ -69,14 +70,14 @@ import kotlin.math.abs
 fun ReceiptScannerSection(
     snapshot: LedgerSnapshot,
     draft: AddSheetDraft,
-    isSaving: Boolean,
-    setSaving: (Boolean) -> Unit,
+    saveScope: CoroutineScope,
     onCloseScanner: () -> Unit,
     onSaved: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = snapshot.settings.currency
+    val isSaving = draft.isSaving
 
     var isParsing by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -377,8 +378,8 @@ fun ReceiptScannerSection(
                         draft.parseError = "Geçerli bir tarih seçin (YYYY-AA-GG)."
                         return@Button
                     }
-                    scope.launch {
-                        setSaving(true)
+                    saveScope.launch {
+                        draft.isSaving = true
                         draft.parseError = ""
                         val res = DefterdarApi.saveBulkReceipt(
                             date = cleanDate,
@@ -387,7 +388,7 @@ fun ReceiptScannerSection(
                             paymentMethod = draft.parsedPayment,
                             imageFilename = draft.parsedResult?.imageFilename.orEmpty()
                         )
-                        setSaving(false)
+                        draft.isSaving = false
                         res.onSuccess {
                             draft.clearOcrAfterSave()
                             onSaved("Fiş kalemleri kaydedildi.")

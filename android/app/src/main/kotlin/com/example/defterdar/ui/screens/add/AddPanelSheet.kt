@@ -15,10 +15,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,20 +26,21 @@ import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
 import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * + Hızlı Ekleme Paneli:
  * Harcama | Gelir | Fatura | Borç
  * Taslak durumu [draft] içinde tutulduğundan panel aşağı çekilip kapatılsa da kaybolmaz.
+ * Kayıt işlemleri panel ömründen bağımsız [saveScope] üzerinde yürütülür.
  */
 @Composable
 fun AddPanelSheet(
     snapshot: LedgerSnapshot,
     draft: AddSheetDraft,
+    saveScope: CoroutineScope,
     onSaved: (String) -> Unit
 ) {
-    var isSaving by remember { mutableStateOf(false) }
-
     LaunchedEffect(snapshot.settings, snapshot.incomeCategories, snapshot.deductionCategories) {
         draft.ensureDefaults(snapshot)
     }
@@ -67,8 +64,10 @@ fun AddPanelSheet(
                     val selected = draft.activeKind == kind
                     Surface(
                         onClick = {
-                            draft.activeKind = kind
-                            if (kind != AddEntryKind.EXPENSE) draft.showReceiptScanner = false
+                            if (!draft.isSaving) {
+                                draft.activeKind = kind
+                                if (kind != AddEntryKind.EXPENSE) draft.showReceiptScanner = false
+                            }
                         },
                         shape = DefterdarCorners.CardShape,
                         color = if (selected) DefterdarColors.AccentSoft else DefterdarColors.SurfaceSubtle,
@@ -105,18 +104,16 @@ fun AddPanelSheet(
                         ReceiptScannerSection(
                             snapshot = snapshot,
                             draft = draft,
-                            isSaving = isSaving,
-                            setSaving = { isSaving = it },
-                            onCloseScanner = { draft.showReceiptScanner = false },
+                            saveScope = saveScope,
+                            onCloseScanner = { if (!draft.isSaving) draft.showReceiptScanner = false },
                             onSaved = onSaved
                         )
                     } else {
                         ExpenseAddForm(
                             snapshot = snapshot,
                             draft = draft,
-                            isSaving = isSaving,
-                            setSaving = { isSaving = it },
-                            onOpenScanner = { draft.showReceiptScanner = true },
+                            saveScope = saveScope,
+                            onOpenScanner = { if (!draft.isSaving) draft.showReceiptScanner = true },
                             onSaved = onSaved
                         )
                     }
@@ -125,22 +122,19 @@ fun AddPanelSheet(
                 AddEntryKind.INCOME -> IncomeAddForm(
                     snapshot = snapshot,
                     draft = draft,
-                    isSaving = isSaving,
-                    setSaving = { isSaving = it },
+                    saveScope = saveScope,
                     onSaved = onSaved
                 )
 
                 AddEntryKind.BILL -> BillAddForm(
                     draft = draft,
-                    isSaving = isSaving,
-                    setSaving = { isSaving = it },
+                    saveScope = saveScope,
                     onSaved = onSaved
                 )
 
                 AddEntryKind.DEBT -> DebtAddForm(
                     draft = draft,
-                    isSaving = isSaving,
-                    setSaving = { isSaving = it },
+                    saveScope = saveScope,
                     onSaved = onSaved
                 )
             }
