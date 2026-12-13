@@ -190,6 +190,133 @@ class TestReceiptOcrParser(unittest.TestCase):
         self.assertEqual(res["item_count"], 2)
         self.assertAlmostEqual(res["total_amount"], 94.0, places=2)
 
+    def test_future_year_2036_and_next_year_rejected_with_warning(self):
+        sample_2036 = """
+        BİM BİRLEŞİK MAĞAZALAR A.Ş.
+        TARİH: 02.12.2036
+        SÜT 1L %01 *32,50
+        TOPLAM *32,50
+        """
+        res = parse_receipt_or_statement_text(sample_2036, default_date="2026-12-13")
+        self.assertEqual(res["date"], "2026-12-13")
+        self.assertFalse(res["date_detected"])
+        self.assertTrue(res["date_uncertain"])
+        self.assertTrue(any("tarih" in w.lower() for w in res["warnings"]))
+
+        sample_next_year = """
+        BİM BİRLEŞİK MAĞAZALAR A.Ş.
+        TARİH: 15.01.2027
+        EKMEK %01 *15,00
+        TOPLAM *15,00
+        """
+        res_next = parse_receipt_or_statement_text(sample_next_year, default_date="2026-12-13")
+        self.assertEqual(res_next["date"], "2026-12-13")
+        self.assertFalse(res_next["date_detected"])
+        self.assertTrue(res_next["date_uncertain"])
+
+    def test_address_line_and_garbage_headers_not_selected_as_merchant(self):
+        sample_addr_only = """
+        Fatih Mh,
+        Atatürk Cad. No:12
+        TARİH: 10.12.2026
+        SÜT 1L %01 *35,00
+        TOPLAM *35,00
+        """
+        res_addr = parse_receipt_or_statement_text(sample_addr_only, default_date="2026-12-13")
+        self.assertEqual(res_addr["merchant"], "Genel Harcama / Fiş")
+        self.assertTrue(res_addr["merchant_uncertain"])
+        self.assertNotIn("Fatih", res_addr["merchant"])
+
+        sample_garbage_headers = """
+        OMRE p (c) ei
+        asi
+        Fatih Mh,
+        EGE FIRIN VE PASTANE
+        TARİH: 10.12.2026
+        EKMEK %01 *20,00
+        TOPLAM *20,00
+        """
+        res_hdr = parse_receipt_or_statement_text(sample_garbage_headers, default_date="2026-12-13")
+        self.assertEqual(res_hdr["merchant"], "EGE FIRIN VE PASTANE")
+        self.assertFalse(res_hdr["merchant_uncertain"])
+
+        sample_only_garbage_headers = """
+        OMRE p (c) ei
+        asi
+        TARİH: 10.12.2026
+        EKMEK %01 *20,00
+        TOPLAM *20,00
+        """
+        res_only_garbage = parse_receipt_or_statement_text(sample_only_garbage_headers, default_date="2026-12-13")
+        self.assertEqual(res_only_garbage["merchant"], "Genel Harcama / Fiş")
+        self.assertTrue(res_only_garbage["merchant_uncertain"])
+
+    def test_noisy_item_lines_cleaned_and_garbage_items_filtered(self):
+        sample = """
+        Fatih Mh,
+        TARİH: 10.12.2026
+        COLGATERSIZBSUS00. | ao (c) *93,00
+        MBIR KSEL3XS 800 401 O, *45,00
+        OMRE p (c) ei *12,50
+        asi *15,00
+        SÜT 1L 401 O, *32,50
+        TOPLAM *170,50
+        """
+        res = parse_receipt_or_statement_text(sample, default_date="2026-12-13")
+        names = [i["item_name"] for i in res["items"]]
+        self.assertEqual(names, ["COLGATERSIZBSUS00", "MBIR KSEL3XS 800", "SÜT 1L"])
+        self.assertNotIn("OMRE p (c) ei", names)
+        self.assertNotIn("asi", names)
+        # Noisy mashed product names should be flagged for user review
+        by_name = {i["item_name"]: i for i in res["items"]}
+        self.assertTrue(by_name["COLGATERSIZBSUS00"]["ocr_needs_review"])
+        self.assertTrue(by_name["MBIR KSEL3XS 800"]["ocr_needs_review"])
+        self.assertFalse(by_name["SÜT 1L"]["ocr_needs_review"])
+        self.assertTrue(any("bulanık" in w.lower() for w in res["warnings"]))
+
+    def test_bulk_receipt_rejects_future_year_2036(self):
+        from fastapi import HTTPException
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with patch.object(storage, "DATA_FILE", tmp_dir / "defterdar.json"), patch.object(
+                storage, "BACKUPS_DIR", tmp_dir / "backups"
+            ), patch.object(storage, "CLOSINGS_DIR", tmp_dir / "closings"):
+                payload = defterdar_app.BulkReceiptCreate(
+                    date="2036-12-02",
+                    merchant="BİM",
+                    payment_method="Kredi Kartı",
+                    items=[
+                        defterdar_app.BulkReceiptItemCreate(
+                            item_name="SÜT 1L",
+                            category="Market",
+                            quantity=1,
+                            unit_price=32.5,
+                            total_price=32.5,
+                            expense_scope="ortak",
+                        )
+                    ],
+                )
+                with self.assertRaises(HTTPException) as ctx:
+                    defterdar_app.add_bulk_receipt(payload, user_id="user_1")
+                self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_illumination_normalization_handles_shadowed_image(self):
+        from PIL import Image
+        from pdf_parser import _normalize_receipt_illumination
+
+        # Create a small synthetic grayscale image with a shadow gradient and dark text stripe
+        img = Image.new("L", (120, 80))
+        px = img.load()
+        for y in range(80):
+            for x in range(120):
+                bg = 120 + int((x / 120) * 120)
+                px[x, y] = 30 if (30 <= y <= 36 and 20 <= x <= 100) else bg
+        norm = _normalize_receipt_illumination(img)
+        self.assertEqual(norm.size, img.size)
+        # Text stripe should remain significantly darker than background after shadow removal
+        self.assertLess(norm.getpixel((60, 33)), norm.getpixel((60, 10)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -75,6 +75,17 @@ def _require_iso_date(value: Optional[str], field: str = "date") -> None:
         datetime.strptime(value or "", "%Y-%m-%d")
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Geçersiz tarih ({field}): YYYY-AA-GG olmalı.")
+
+
+def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") -> None:
+    _require_iso_date(value, field)
+    dt = datetime.strptime(value or "", "%Y-%m-%d").date()
+    today = datetime.now().date()
+    if dt > today + timedelta(days=1) or dt.year < 2000:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Geçersiz fiş tarihi ({field}): gelecekteki veya mantıksız yıl ({dt.year}) kaydedilemez.",
+        )
 
 
 def _remove_by_id(ledger: Dict[str, Any], key: str, item_id: str, not_found: str) -> Dict[str, Any]:
@@ -711,7 +722,7 @@ def delete_expense(item_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.post("/api/receipts/bulk")
 def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_current_user_id)):
-    _require_iso_date(payload.date, "date")
+    _require_reasonable_receipt_date(payload.date, "date")
     if not payload.items:
         raise HTTPException(status_code=422, detail="Fişte en az bir kalem olmalı.")
     with ledger_lock():
@@ -725,7 +736,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
         for it in payload.items:
             item_date = (it.date or "").strip() or payload.date
             if item_date != payload.date:
-                _require_iso_date(item_date, "item.date")
+                _require_reasonable_receipt_date(item_date, "item.date")
             clean_item_name = it.item_name.strip()
             if not clean_item_name:
                 raise HTTPException(status_code=422, detail="Fiş kaleminin adı boş olamaz.")
@@ -1532,7 +1543,7 @@ async def parse_uploaded_pdf(
                 content,
                 auto_crop=bool(st.get("ocr_auto_crop", True)),
                 auto_rotate=bool(st.get("ocr_auto_rotate", True)),
-                target_short_edge=int(st.get("ocr_target_short_edge", 950) or 950),
+                target_short_edge=int(st.get("ocr_target_short_edge", 1200) or 1200),
             )
         else:
             extracted_text = content.decode("utf-8", errors="ignore")

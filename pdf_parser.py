@@ -1,6 +1,6 @@
 import io
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from rules import (
@@ -21,11 +21,12 @@ except ImportError:
     PdfReader = None
 
 try:
-    from PIL import Image, ImageEnhance, ImageOps
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
     import pytesseract
 except ImportError:
     Image = None
     ImageEnhance = None
+    ImageFilter = None
     ImageOps = None
     pytesseract = None
 
@@ -41,20 +42,31 @@ def _ascii_fold_tr(text: str) -> str:
     return _tr_lower(text).translate(str.maketrans("çğöşü", "cgosu"))
 
 
+def _parse_iso_date_safe(raw: str) -> Optional[date]:
+    try:
+        return datetime.strptime((raw or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
 def _validate_receipt_date(
     y_s: str,
     m_s: str,
     d_s: str,
     ref_year: Optional[int] = None,
+    ref_date: Optional[date] = None,
 ) -> Optional[str]:
-    """Validates calendar date and reasonable year window to prevent bogus OCR dates."""
+    """Validates calendar date and rejects future or implausibly old OCR dates."""
     try:
         y, m, d = int(y_s), int(m_s), int(d_s)
-        dt = datetime(y, m, d)
+        dt = date(y, m, d)
     except ValueError:
         return None
-    cur_year = ref_year or datetime.now().year
-    if not (cur_year - 5 <= y <= cur_year + 1):
+    today = ref_date or (date(ref_year, 12, 31) if ref_year else datetime.now().date())
+    # A receipt cannot be from the future (allow +1 day for timezone offset) or older than 5 years.
+    if dt > today + timedelta(days=1):
+        return None
+    if y < today.year - 5:
         return None
     return dt.strftime("%Y-%m-%d")
 
@@ -121,11 +133,30 @@ def _score_ocr_receipt_text(text: str) -> int:
     for m in markers:
         if m in upper:
             score += 15
-    # Count price-like matches (*99,00 or %01 or %20)
+    # Count price-like matches (*99,00 or %01 or %20) and valid-looking dates
     score += len(re.findall(r"%\d{2}", text)) * 20
     score += len(re.findall(r"\*\d+[.,]\d{2}", text)) * 25
     score += len(re.findall(r"\b\d+[.,]\d{2}\b", text)) * 5
+    score += len(re.findall(r"\b\d{2}[./-]\d{2}[./-]20\d{2}\b", text)) * 12
     return score
+
+
+def _normalize_receipt_illumination(gray: Any) -> Any:
+    """Removes uneven camera shadows from thermal receipt photos using blurred background division."""
+    if Image is None or ImageFilter is None or ImageOps is None:
+        return gray
+    bg = gray.filter(ImageFilter.GaussianBlur(radius=25))
+    g_bytes = gray.tobytes()
+    b_bytes = bg.tobytes()
+    out = bytes(
+        255 if g >= b else (g * 255) // (b if b > 0 else 1)
+        for g, b in zip(g_bytes, b_bytes)
+    )
+    norm = Image.frombytes("L", gray.size, out)
+    norm = ImageOps.autocontrast(norm, cutoff=1)
+    if ImageEnhance is not None:
+        norm = ImageEnhance.Contrast(norm).enhance(1.35)
+    return norm
 
 
 def _auto_crop_receipt_paper(img: Any) -> Any:
@@ -159,11 +190,12 @@ def extract_text_from_image(
     image_bytes: bytes,
     auto_crop: bool = True,
     auto_rotate: bool = True,
-    target_short_edge: int = 950,
+    target_short_edge: int = 1200,
 ) -> str:
     """
     Extracts text from a receipt or POS slip photo (JPG/PNG/WEBP).
-    Automatically crops background fabric/table and handles sideways (90/270 deg) phone photos.
+    Automatically crops background fabric/table, enhances contrast/sharpness,
+    normalizes uneven shadows on low-score scans, and handles rotated phone photos.
     """
     if Image is None or pytesseract is None:
         return ""
@@ -174,33 +206,191 @@ def extract_text_from_image(
             img = _auto_crop_receipt_paper(img)
         gray_orig = ImageOps.grayscale(img)
 
-        target_px = max(600, min(1600, int(target_short_edge or 950)))
+        target_px = max(600, min(1600, int(target_short_edge or 1200)))
         short_edge = min(gray_orig.width, gray_orig.height)
         if short_edge > target_px + 150 or short_edge < target_px - 150:
             scale = target_px / max(short_edge, 1)
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
             gray_orig = gray_orig.resize(
-                (int(gray_orig.width * scale), int(gray_orig.height * scale))
+                (int(gray_orig.width * scale), int(gray_orig.height * scale)),
+                resample=resample,
             )
 
-        gray_orig = ImageOps.autocontrast(gray_orig, cutoff=2)
+        gray_enhanced = ImageOps.autocontrast(gray_orig, cutoff=2)
+        if ImageFilter is not None:
+            gray_enhanced = gray_enhanced.filter(ImageFilter.UnsharpMask(radius=1.4, percent=140, threshold=3))
+        if ImageEnhance is not None:
+            gray_enhanced = ImageEnhance.Contrast(gray_enhanced).enhance(1.25)
 
-        angles = [270, 90, 0] if (auto_rotate and gray_orig.width > gray_orig.height) else [0]
+        angles = [270, 90, 0] if (auto_rotate and gray_enhanced.width > gray_enhanced.height) else [0]
         best_text = ""
         best_score = -1
+        best_angle = angles[0]
+        psm6_cfg = "--oem 1 --psm 6 -c preserve_interword_spaces=1"
 
         for angle in angles:
-            rotated = gray_orig.rotate(angle, expand=True) if angle != 0 else gray_orig
-            candidate = pytesseract.image_to_string(rotated, lang="tur", config="--psm 6")
+            rotated = gray_enhanced.rotate(angle, expand=True) if angle != 0 else gray_enhanced
+            candidate = pytesseract.image_to_string(rotated, lang="tur", config=psm6_cfg)
             sc = _score_ocr_receipt_text(candidate)
             if sc > best_score:
                 best_score = sc
                 best_text = candidate
+                best_angle = angle
             if sc >= 60:
                 break
+
+        # Recover upside-down portrait photos if primary pass yielded near-zero receipt markers
+        if auto_rotate and best_score < 20 and 180 not in angles:
+            rotated_180 = gray_enhanced.rotate(180, expand=True)
+            cand_180 = pytesseract.image_to_string(rotated_180, lang="tur", config=psm6_cfg)
+            sc_180 = _score_ocr_receipt_text(cand_180)
+            if sc_180 > best_score:
+                best_score = sc_180
+                best_text = cand_180
+                best_angle = 180
+
+        # Fallback for shadowed/faded thermal paper: illumination normalization + PSM 4/6
+        if best_score < 60:
+            base_rot = gray_orig.rotate(best_angle, expand=True) if best_angle != 0 else gray_orig
+            norm_img = _normalize_receipt_illumination(base_rot)
+            for cfg in (psm6_cfg, "--oem 1 --psm 4 -c preserve_interword_spaces=1"):
+                cand = pytesseract.image_to_string(norm_img, lang="tur", config=cfg)
+                sc = _score_ocr_receipt_text(cand)
+                if sc > best_score:
+                    best_score = sc
+                    best_text = cand
+                if sc >= 60:
+                    break
 
         return best_text or ""
     except Exception:
         return ""
+
+
+_MERCHANT_ADDR_WORD_RE = re.compile(
+    r"\b(?:mh|mah|mahalle|mahallesi|cd|cad|cadde|caddesi|sk|sok|sokak|sokagi|"
+    r"blv|bulvar|bulvari|apt|kat|daire|blok|sitesi|no|tel|fax|faks|vd|vkn|tckn|"
+    r"mersis|vergi|sicil|fatura|arsiv|earsiv|tarih|saat|kasa|kasiyer|sube|toplam|"
+    r"kdv|topkdv|fis|eku|zno|tesekkur|hosgeldiniz|www|http|com|tr)\b"
+)
+_MERCHANT_ALLOWED_SHORT_TOKENS = {"a.s", "as", "ve", "tic", "san", "ltd", "sti", "ins", "gid", "pet"}
+
+
+def _is_address_or_metadata_line(line: str) -> bool:
+    fold = _ascii_fold_tr(line)
+    if _MERCHANT_ADDR_WORD_RE.search(fold):
+        return True
+    if any(k in fold for k in ("bilgi fisi", "iyi gunler", "mali degeri", "e-arsiv", "vergi dairesi", "fis no", "z no")):
+        return True
+    # Trailing comma like "Fatih Mh," or "Kadıköy," is almost always an address fragment
+    if line.rstrip().endswith(","):
+        return True
+    return False
+
+
+def _is_plausible_merchant_line(line: str) -> bool:
+    """Returns True only if a receipt header line looks like a real merchant name, not an address or OCR noise."""
+    cleaned = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+|[\s|!•·.:;'\"`~#*_\-]+$", "", line).strip()
+    if not cleaned or len(cleaned) < 4:
+        return False
+    if any(ch.isdigit() for ch in cleaned):
+        return False
+    if _is_address_or_metadata_line(cleaned):
+        return False
+    non_space = [ch for ch in cleaned if not ch.isspace()]
+    alpha_count = sum(1 for ch in non_space if ch.isalpha())
+    if alpha_count < 4 or (alpha_count / max(len(non_space), 1)) < 0.72:
+        return False
+    # Reject short all-lowercase fragments like "asi", "ir", "ao"
+    if len(cleaned) <= 5 and cleaned.islower():
+        return False
+    tokens = cleaned.split()
+    if len(tokens) >= 2:
+        tiny_noise = 0
+        for tok in tokens:
+            tok_letters = "".join(ch for ch in tok if ch.isalpha())
+            tok_fold = _ascii_fold_tr(tok_letters)
+            if len(tok_letters) <= 2 and tok_fold not in _MERCHANT_ALLOWED_SHORT_TOKENS:
+                tiny_noise += 1
+        if tiny_noise / len(tokens) >= 0.5:
+            return False
+    return True
+
+
+def _is_garbage_item_name(raw_name: str, clean_name: str) -> bool:
+    """Detects OCR garbage fragments (e.g. 'OMRE p (c) ei', 'asi', address lines) that are not real products."""
+    if not clean_name or len(clean_name) < 3:
+        return True
+    alpha_count = sum(1 for ch in clean_name if ch.isalpha())
+    if alpha_count < 2:
+        return True
+    # Short all-lowercase tokens like "asi", "ir", "ao"
+    if len(clean_name) <= 3 and clean_name.islower():
+        return True
+    if _is_address_or_metadata_line(clean_name):
+        return True
+    non_space = [ch for ch in clean_name if not ch.isspace()]
+    alnum_count = sum(1 for ch in non_space if ch.isalnum())
+    if (alnum_count / max(len(non_space), 1)) < 0.55:
+        return True
+    # Check raw tokens for severe multi-token lowercase/parenthesized OCR noise like "OMRE p (c) ei"
+    raw_tokens = raw_name.strip().split()
+    if len(raw_tokens) >= 3:
+        noise_tokens = 0
+        for tok in raw_tokens:
+            if re.fullmatch(r"\(\s*\w\s*\)", tok):
+                noise_tokens += 1
+                continue
+            tok_letters = "".join(ch for ch in tok if ch.isalpha())
+            tok_digits = sum(1 for ch in tok if ch.isdigit())
+            if tok_digits == 0 and len(tok_letters) <= 2 and tok.islower():
+                noise_tokens += 1
+        if noise_tokens / len(raw_tokens) >= 0.6:
+            return True
+    return False
+
+
+def _clean_item_name(raw_name: str) -> str:
+    """Strips OCR column artifacts, tax-rate misreads (401/420/%01), and stray trailing symbols."""
+    name = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+", "", raw_name).strip()
+    # A vertical pipe after product text is almost always a fold/column artifact (e.g. "COLGATE... | ao (c)")
+    if "|" in name:
+        before_pipe = name.split("|", 1)[0].strip()
+        if sum(1 for ch in before_pipe if ch.isalpha()) >= 3:
+            name = before_pipe
+    # Remove stray parenthesized single-char OCR artifacts like "(c)", "(r)"
+    name = re.sub(r"\s*\(\s*[A-Za-z0-9]\s*\)", "", name)
+    name = name.replace("©", "").replace("®", "")
+
+    prev = None
+    while prev != name:
+        prev = name
+        # Trailing punctuation and OCR artifacts
+        name = re.sub(r"[\s.,;:!?|~`\"'“”‘’_*#-]+$", "", name).strip()
+        # Trailing tax codes or OCR misreads (%01, *01, #1, 401, 420, K01, etc.)
+        name = re.sub(
+            r'\s+(?:[*%#"\'“”‘’](?:0?1|0?8|10|18|20|401|408|410|418|420)[.,]?|%\d{1,2}\.?|401|408|410|418|420|K0?1|K0?8|K10|K20)$',
+            "",
+            name,
+            flags=re.IGNORECASE,
+        ).strip()
+        # Trailing stray single-letter OCR noise (e.g. "O" in "401 O,")
+        name = re.sub(r"\s+[OoaeicpI]\s*$", "", name).strip()
+
+    name = re.sub(r"^[\d#*-]+\s+", "", name).strip()
+    name = re.sub(r"\s{2,}", " ", name)
+    return name
+
+
+def _looks_garbled_item_name(name: str) -> bool:
+    """Flags noisy product names (e.g. long mashed alphanumeric tokens) so the user can review before saving."""
+    tokens = name.split()
+    for tok in tokens:
+        if len(tok) >= 14 and any(ch.isdigit() for ch in tok) and any(ch.isalpha() for ch in tok):
+            return True
+        if len(tok) >= 5 and re.search(r"[A-Za-z]\d[A-Za-z]", tok) and not re.search(r"(?i)^\d+(?:kg|gr|ml|lt|l|g)$", tok):
+            return True
+    return False
 
 
 
@@ -211,30 +401,46 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
     """
     if not default_date:
         default_date = datetime.now().strftime("%Y-%m-%d")
+    ref_date = _parse_iso_date_safe(default_date) or datetime.now().date()
 
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
 
     detected_date = default_date
-    date_pattern = re.compile(r"\b(\d{2})[./-](\d{2})[./-](\d{4})\b")
+    date_detected = False
+    saw_invalid_date = False
+    date_pattern = re.compile(r"\b(\d{2})\s*[./-]\s*(\d{2})\s*[./-]\s*(\d{4})\b")
     iso_pattern = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
-    for line in lines[:20]:
+    # Prioritize explicit TARİH / DATE header lines before scanning general header lines
+    header_lines = lines[:25]
+    prioritized_date_lines = [
+        ln for ln in header_lines if any(k in _ascii_fold_tr(ln) for k in ("tarih", "date"))
+    ] + [
+        ln for ln in header_lines if not any(k in _ascii_fold_tr(ln) for k in ("tarih", "date"))
+    ]
+
+    for line in prioritized_date_lines:
         m_iso = iso_pattern.search(line)
         if m_iso:
-            valid_iso = _validate_receipt_date(m_iso.group(1), m_iso.group(2), m_iso.group(3))
+            valid_iso = _validate_receipt_date(m_iso.group(1), m_iso.group(2), m_iso.group(3), ref_date=ref_date)
             if valid_iso:
                 detected_date = valid_iso
+                date_detected = True
                 break
+            saw_invalid_date = True
         m_tr = date_pattern.search(line)
         if m_tr:
             d, m, y = m_tr.group(1), m_tr.group(2), m_tr.group(3)
-            valid_tr = _validate_receipt_date(y, m, d)
+            valid_tr = _validate_receipt_date(y, m, d, ref_date=ref_date)
             if valid_tr:
                 detected_date = valid_tr
+                date_detected = True
                 break
+            saw_invalid_date = True
 
     detected_merchant = "Genel Harcama / Fiş"
     detected_tag = "#GENEL"
+    merchant_uncertain = False
     upper_all = "\n".join(lines).upper()
     low_all = _ascii_fold_tr("\n".join(lines))
     for kw, clean_name, tag in KNOWN_MERCHANTS:
@@ -245,33 +451,19 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
     else:
         if any(k in low_all for k in ("birlesik magaza", "birlesik habaza", "birlesik mabaza", "bim birlesik")):
             detected_merchant, detected_tag = "BİM", "#BİM"
-        elif any(k in low_all for k in ("al01", "a10l", "9480423762")):
+        elif any(k in low_all for k in ("al01", "a10l", "a1o1", "9480423762")):
             detected_merchant, detected_tag = "A101", "#A101"
         elif any(k in low_all for k in ("koclar petrol", "koclar patrol", "koclar bitrol")):
             detected_merchant, detected_tag = "Koçlar Petrol", "#KOCLAR_PETROL"
         else:
-            addr_keywords = (
-                "mah.", "mah ", "mh", "cad.", "cd.", "sok.", "sk.", "no:", "tel:",
-                "arsiv", "fatura", "bilgi fisi", "tckn", "vkn", "mersis", "vergi", "vd"
-            )
-            for line in lines[:8]:
-                alpha_count = sum(1 for ch in line if ch.isalpha())
-                fold_line = _ascii_fold_tr(line)
-                if (
-                    not any(ch.isdigit() for ch in line)
-                    and len(line) >= 6
-                    and alpha_count >= 5
-                    and not any(ak in fold_line for ak in addr_keywords)
-                ):
-                    detected_merchant = line[:30].strip()
+            for line in lines[:10]:
+                if _is_plausible_merchant_line(line):
+                    cleaned_m = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+|[\s|!•·.,:;'\"`~#*_\-]+$", "", line).strip()
+                    detected_merchant = cleaned_m[:30].strip()
                     detected_tag = normalize_merchant_tag(detected_merchant)
                     break
             else:
-                for line in lines[:5]:
-                    if not any(ch.isdigit() for ch in line) and len(line) >= 3:
-                        detected_merchant = line[:30].strip()
-                        detected_tag = normalize_merchant_tag(detected_merchant)
-                        break
+                merchant_uncertain = True
 
     ignore_line_keywords = [
         "toplam", "top.", "ara top", "genel top", "kdv", "topkdv", "nakit",
@@ -348,7 +540,7 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
             raw_d, desc, raw_amt = m_stmt.group(1), m_stmt.group(2).strip(), m_stmt.group(3)
             d_parts = re.split(r"[./-]", raw_d)
             item_date = (
-                _validate_receipt_date(d_parts[2], d_parts[1], d_parts[0])
+                _validate_receipt_date(d_parts[2], d_parts[1], d_parts[0], ref_date=ref_date)
                 if len(d_parts) == 3
                 else None
             ) or detected_date
@@ -380,16 +572,10 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
                 pending_unit_price = abs(parse_turkish_number(raw_price)) or None
                 continue
 
-            # Clean leading OCR symbols, trailing tax rate, and leading codes from item name
-            clean_name = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+", "", raw_name)
-            clean_name = re.sub(
-                r'\s+(?:[*%#"\'“”‘’](?:0?1|0?8|10|20|401|408|410|420)[.,]?|%\d{1,2}\.?|401|408|410|420|[|]\s*\*?[\w.,]+|O)\s*$',
-                "",
-                clean_name,
-            ).strip()
-            clean_name = re.sub(r"^[\d#*-]+\s+", "", clean_name).strip()
+            # Clean leading OCR symbols, column pipes, trailing tax rate/misreads, and stray codes
+            clean_name = _clean_item_name(raw_name)
 
-            if not clean_name or len(clean_name) < 3 or sum(1 for ch in clean_name if ch.isalpha()) < 2:
+            if _is_garbage_item_name(raw_name, clean_name):
                 continue
 
             norm_name = _tr_lower(clean_name)
@@ -424,7 +610,8 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
                 "quantity": qty,
                 "unit_price": unit_p,
                 "total_price": total_price,
-                "is_bag": is_bag
+                "is_bag": is_bag,
+                "ocr_needs_review": _looks_garbled_item_name(clean_name),
             })
 
             pending_qty = 1.0
@@ -513,14 +700,29 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
         it["merchant_tag"] = detected_tag
         enforce_bill_and_special_rules(it)
 
+    warnings: List[str] = []
+    if not date_detected:
+        if saw_invalid_date:
+            warnings.append("Fişteki tarih geçersiz veya ileri bir yıl olarak okundu; bugünün tarihi seçildi, lütfen kontrol edin.")
+        else:
+            warnings.append("Fiş tarihi okunamadı; bugünün tarihi seçildi, lütfen kontrol edin.")
+    if merchant_uncertain:
+        warnings.append("Mağaza adı net okunamadı; kaydetmeden önce mağaza adını kontrol edin.")
+    if any(i.get("ocr_needs_review") for i in items):
+        warnings.append("Bazı ürün adları bulanık okundu; kaydetmeden önce satırları kontrol edin.")
+
     return {
         "date": detected_date,
+        "date_detected": date_detected,
+        "date_uncertain": not date_detected,
         "merchant": detected_merchant,
+        "merchant_uncertain": merchant_uncertain,
         "merchant_tag": detected_tag,
         "item_count": len(items),
         "bag_count": bag_count,
         "total_amount": total_extracted,
         "declared_total": declared_total,
         "items": items,
+        "warnings": warnings,
         "raw_text_preview": "\n".join(lines[:40])
     }
