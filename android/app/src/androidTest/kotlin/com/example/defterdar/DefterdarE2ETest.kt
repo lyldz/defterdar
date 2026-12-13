@@ -165,23 +165,15 @@ class DefterdarE2ETest {
     }
 
     private fun pickCategoryInAdd(cat: String) {
-        // Sık kullanılan çiplerde varsa doğrudan tıkla, yoksa "Diğer…" ile kategori seçiciyi aç
         if (exists(hasText(cat) and hasClickAction())) {
             sheetClick(cat)
             return
         }
         val rows = rule.onAllNodes(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
         for (i in rows.fetchSemanticsNodes().indices) {
-            try { rows[i].performScrollToNode(hasText("Diğer…")); break } catch (_: Throwable) { }
+            try { rows[i].performScrollToNode(hasText("Tümü…")); break } catch (_: Throwable) { }
         }
-        if (exists(hasText("Diğer…") and hasClickAction())) {
-            sheetClick("Diğer…")
-        } else {
-            // Daha önce farklı bir kategori seçildiyse o kategori çipine tıkla
-            rows.onFirst().performTouchInput { swipeLeft() }
-            rule.waitForIdle()
-            rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollToIndexAction())).onLast().performClick()
-        }
+        sheetClick("Tümü…")
         waitText("Kategori Seçin")
         rule.onNode(hasSetTextAction() and hasText("Kategori ara...")).performTextReplacement(cat.take(4))
         rule.onAllNodes(hasText(cat) and hasClickAction()).onLast().performClick()
