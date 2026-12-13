@@ -24,6 +24,8 @@ import com.example.defterdar.data.CategoryGroup
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarType
 
 /** Dönem harcamasının ana gruplara dağılımı: halka grafik + ilk 5 grup lejantı. */
 @Composable
@@ -31,8 +33,8 @@ fun CategoryDonutCard(groups: List<CategoryGroup>, privacyMode: Boolean, currenc
     val parts = groups.filter { it.cycleTotal > 0.0 }.sortedByDescending { it.cycleTotal }
     val total = parts.sumOf { it.cycleTotal }
     DefterdarCard {
-        Text("Kategori Dağılımı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
-        Spacer(Modifier.height(12.dp))
+        Text("Kategori Dağılımı", style = DefterdarType.Title, color = DefterdarColors.InkPrimary)
+        Spacer(Modifier.height(DefterdarSpacing.Md))
         if (total <= 0.0) {
             Text("Bu dönemde henüz harcama yok.", fontSize = 13.sp, color = DefterdarColors.InkMuted)
         } else {
@@ -107,8 +109,8 @@ fun DailySpendCard(daily: List<Pair<String, Double>>, privacyMode: Boolean, curr
                 color = DefterdarColors.InkSecondary
             )
             Spacer(Modifier.height(10.dp))
-            val barColor = DefterdarColors.BrandNavy
-            val peakColor = DefterdarColors.Coral
+            val barColor = DefterdarColors.Accent
+            val peakColor = DefterdarColors.Danger
             Canvas(
                 Modifier
                     .fillMaxWidth()

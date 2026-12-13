@@ -19,12 +19,16 @@ import com.example.defterdar.data.RecurringItem
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarCorners
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarSurface
+import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
 import kotlinx.coroutines.launch
 
 private fun plain(x: Double): String = java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
 
-/** Grup bütçeleri: harcanan / limit çubuğu; %80'de sarı, aşınca kırmızı. */
+/** Grup bütçeleri: harcanan / limit çubuğu; %80 ve üzeri kırmızı uyarı. */
 @Composable
 fun BudgetCard(
     groups: List<CategoryGroup>,
@@ -36,35 +40,31 @@ fun BudgetCard(
     val withBudget = groups.filter { it.budget > 0.0 }
     DefterdarCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Bütçe Limitleri", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary, modifier = Modifier.weight(1f))
-            TextButton(onClick = { editing = true }) { Text(if (withBudget.isEmpty()) "Bütçe Belirle" else "Düzenle", fontWeight = FontWeight.SemiBold) }
+            Text("Bütçe Limitleri", style = DefterdarType.Title, color = DefterdarColors.InkPrimary, modifier = Modifier.weight(1f))
+            TextButton(onClick = { editing = true }) { Text(if (withBudget.isEmpty()) "Bütçe Belirle" else "Düzenle", fontWeight = FontWeight.SemiBold, color = DefterdarColors.Accent) }
         }
         if (withBudget.isEmpty()) {
-            Text("Gruplara dönemlik limit koy; %80'e gelince uyarı görürsün.", fontSize = 13.sp, color = DefterdarColors.InkMuted)
+            Text("Gruplara dönemlik limit koy; %80'e gelince uyarı görürsün.", style = DefterdarType.Body, color = DefterdarColors.InkMuted)
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)) {
                 withBudget.sortedByDescending { it.cycleTotal / it.budget }.forEach { g ->
                     val ratio = (g.cycleTotal / g.budget).toFloat()
-                    val barColor = when {
-                        ratio >= 1f -> DefterdarColors.Coral
-                        ratio >= 0.8f -> DefterdarColors.Gold
-                        else -> parseHexColor(g.colorHex)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val barColor = if (ratio >= 0.8f) DefterdarColors.Danger else DefterdarColors.Accent
+                    Column(verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Xs)) {
                         Row(Modifier.fillMaxWidth()) {
-                            Text(g.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary,
+                            Text(g.name, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text(
                                 "${formatMoney(g.cycleTotal, privacyMode, currency)} / ${formatMoney(g.budget, privacyMode, currency)}",
-                                fontSize = 12.sp, color = if (ratio >= 0.8f) barColor else DefterdarColors.InkSecondary,
-                                fontWeight = if (ratio >= 0.8f) FontWeight.Bold else FontWeight.Normal
+                                style = DefterdarType.AmountCaption,
+                                color = if (ratio >= 0.8f) DefterdarColors.Danger else DefterdarColors.InkSecondary
                             )
                         }
                         Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)).background(DefterdarColors.SurfaceSubtle)) {
                             Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(barColor))
                         }
-                        if (ratio >= 1f) Text("Limit %${((ratio - 1f) * 100).toInt()} aşıldı", fontSize = 11.sp, color = DefterdarColors.Coral, fontWeight = FontWeight.SemiBold)
-                        else if (ratio >= 0.8f) Text("Limitin %${(ratio * 100).toInt()}'i kullanıldı", fontSize = 11.sp, color = DefterdarColors.Gold, fontWeight = FontWeight.SemiBold)
+                        if (ratio >= 1f) Text("Limit %${((ratio - 1f) * 100).toInt()} aşıldı", style = DefterdarType.Caption, color = DefterdarColors.Danger, fontWeight = FontWeight.SemiBold)
+                        else if (ratio >= 0.8f) Text("Limitin %${(ratio * 100).toInt()}'i kullanıldı", style = DefterdarType.Caption, color = DefterdarColors.Danger, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -93,39 +93,50 @@ fun RecurringCard(
     val scope = rememberCoroutineScope()
     val pending = items.count { !it.doneThisCycle }
     DefterdarCard {
-        Text("Tekrarlayan İşlemler", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
-        Spacer(Modifier.height(2.dp))
+        Text("Tekrarlayan İşlemler", style = DefterdarType.Title, color = DefterdarColors.InkPrimary)
+        Spacer(Modifier.height(DefterdarSpacing.Xs))
         Text(
             if (items.isEmpty()) "Formlarda \"Her dönem tekrarla\" kutusunu işaretlediğin kayıtlar burada çıkar."
             else if (pending == 0) "Bu dönemin tüm tekrarlayan işlemleri eklendi."
             else "Bu dönem eklenmeyi bekleyen: $pending",
-            fontSize = 12.sp,
-            color = if (pending > 0) DefterdarColors.Gold else DefterdarColors.InkMuted
+            style = DefterdarType.Caption,
+            color = if (pending > 0) DefterdarColors.Danger else DefterdarColors.InkMuted
         )
-        if (items.isNotEmpty()) Spacer(Modifier.height(8.dp))
-        items.sortedBy { it.doneThisCycle }.forEach { r ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (items.isNotEmpty()) Spacer(Modifier.height(DefterdarSpacing.Sm))
+        val sorted = items.sortedBy { it.doneThisCycle }
+        sorted.forEachIndexed { idx, r ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                    .padding(vertical = DefterdarSpacing.Xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.title, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "${when (r.kind) { "income" -> "Gelir"; "deduction" -> "Kesinti"; else -> "Gider" }} • ${formatMoney(r.amount, privacyMode, currency)}",
-                        fontSize = 11.sp, color = DefterdarColors.InkSecondary
+                        style = DefterdarType.AmountCaption,
+                        color = if (r.kind == "income") DefterdarColors.Income else DefterdarColors.InkSecondary
                     )
                 }
                 if (r.doneThisCycle) {
-                    StatusPill(text = "Eklendi", bgColor = DefterdarColors.EmeraldSoft, textColor = DefterdarColors.EmeraldDark)
+                    StatusPill(text = "Eklendi", bgColor = DefterdarColors.IncomeSoft, textColor = DefterdarColors.IncomeDark)
                 } else {
                     Button(
                         onClick = { applying = r },
-                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) { Text("Ekle", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
+                        shape = DefterdarCorners.CardShape,
+                        contentPadding = PaddingValues(horizontal = DefterdarSpacing.Md, vertical = DefterdarSpacing.Sm),
+                        modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                    ) { Text("Ekle", style = DefterdarType.Caption, fontWeight = FontWeight.Bold) }
                 }
-                IconButton(onClick = { deleting = r }) {
-                    Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Tekrarlayanı Sil", tint = DefterdarColors.Coral, modifier = Modifier.size(17.dp))
+                IconButton(onClick = { deleting = r }, modifier = Modifier.size(DefterdarSurface.MinTouchTarget)) {
+                    Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Tekrarlayanı Sil", tint = DefterdarColors.Danger, modifier = Modifier.size(18.dp))
                 }
+            }
+            if (idx < sorted.lastIndex) {
+                HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
             }
         }
     }

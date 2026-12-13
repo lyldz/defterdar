@@ -400,7 +400,7 @@ class DefterdarViewModel : ViewModel() {
     }
 
     fun selectTransactionsSubTab(subTab: Int) {
-        _uiState.update { it.copy(activeTab = DefterdarTab.TRANSACTIONS, transactionsSubTab = subTab.coerceIn(0, 1)) }
+        _uiState.update { it.copy(activeTab = DefterdarTab.TRANSACTIONS, transactionsSubTab = subTab.coerceIn(0, 2)) }
     }
 
     fun selectPaymentsSubTab(subTab: Int) {

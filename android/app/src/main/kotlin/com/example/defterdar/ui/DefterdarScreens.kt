@@ -48,8 +48,11 @@ import com.example.defterdar.ui.screens.AnalysisSection
 import com.example.defterdar.ui.screens.BillsScreen
 import com.example.defterdar.ui.screens.DebtsScreen
 import com.example.defterdar.ui.screens.ExpensesScreen
+import com.example.defterdar.ui.screens.IncomesAndDeductionsSection
+import com.example.defterdar.ui.screens.MealsSection
 import com.example.defterdar.ui.screens.OverviewScreen
 import com.example.defterdar.ui.screens.PlanningSection
+import com.example.defterdar.ui.screens.RatesSection
 import com.example.defterdar.ui.screens.ReportsSection
 import com.example.defterdar.ui.screens.SettingsScreen
 import com.example.defterdar.ui.screens.add.AddPanelSheet
@@ -262,7 +265,7 @@ fun DefterdarApp(
                                 isRefreshing = ui.isRefreshing,
                                 onRefresh = { vm.refreshLedger(isPullRefresh = true) },
                                 onOpenExpensesWithScope = { vm.openExpensesWithScope(it) },
-                                onOpenAnalysis = { vm.selectTransactionsSubTab(1) },
+                                onOpenAnalysis = { vm.selectTransactionsSubTab(2) },
                                 onOpenBills = { vm.selectPaymentsSubTab(0) },
                                 onOpenDebts = { vm.selectPaymentsSubTab(1) }
                             )
@@ -308,6 +311,36 @@ fun DefterdarApp(
                                             }
                                         },
                                         onGoEntry = { vm.openEntryWithMode(1) }
+                                    )
+                                },
+                                incomesContent = {
+                                    IncomesAndDeductionsSection(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode,
+                                        isRefreshing = ui.isRefreshing,
+                                        onRefresh = { vm.refreshLedger(isPullRefresh = true) },
+                                        onAddIncomeClick = { vm.openEntryWithMode(3) },
+                                        onEditRecord = { path, body -> editRecord(path, body) },
+                                        onDeleteIncome = { id ->
+                                            scope.launch {
+                                                if (DefterdarApi.deleteIncome(id)) {
+                                                    showFeedback("Gelir kaydı silindi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Gelir kaydı silinemedi.")
+                                                }
+                                            }
+                                        },
+                                        onDeleteDeduction = { id ->
+                                            scope.launch {
+                                                if (DefterdarApi.deleteBankDeduction(id)) {
+                                                    showFeedback("Banka kesintisi silindi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Banka kesintisi silinemedi.")
+                                                }
+                                            }
+                                        }
                                     )
                                 },
                                 analysisContent = {
@@ -387,31 +420,6 @@ fun DefterdarApp(
                                                 }
                                             }
                                         },
-                                        onDeleteIncome = { id ->
-                                            scope.launch {
-                                                if (DefterdarApi.deleteIncome(id)) {
-                                                    showFeedback("Gelir kaydı silindi.")
-                                                    vm.refreshLedger()
-                                                } else {
-                                                    showFeedback("Gelir kaydı silinemedi.")
-                                                }
-                                            }
-                                        },
-                                        onDeleteDeduction = { id ->
-                                            scope.launch {
-                                                if (DefterdarApi.deleteBankDeduction(id)) {
-                                                    showFeedback("Banka kesintisi silindi.")
-                                                    vm.refreshLedger()
-                                                } else {
-                                                    showFeedback("Banka kesintisi silinemedi.")
-                                                }
-                                            }
-                                        },
-                                        onUpdateGoldPrices = { g24, g22, cey, yar, tam, cum, usd, eur ->
-                                            val ok = DefterdarApi.updateGoldPrices(g24, g22, cey, yar, tam, cum, usd, eur)
-                                            if (ok) { showFeedback("Altın & döviz kurları güncellendi."); vm.refreshLedger() }
-                                            ok
-                                        },
                                         onAddDebtClick = { vm.openEntryWithMode(4) },
                                         onEditRecord = { path, body -> editRecord(path, body) },
                                         onAddSettlement = { cycleStart, amount, notes ->
@@ -427,8 +435,6 @@ fun DefterdarApp(
                             )
 
                             DefterdarTab.MORE -> MoreHost(
-                                selectedSubTab = ui.moreSubTab,
-                                onSelectSubTab = { vm.selectMoreSubTab(it) },
                                 planningContent = {
                                     PlanningSection(
                                         snapshot = ui.snapshot,
@@ -472,9 +478,27 @@ fun DefterdarApp(
                                 reportsContent = {
                                     ReportsSection(snapshot = ui.snapshot)
                                 },
-                                settingsContent = {
+                                ratesContent = {
+                                    RatesSection(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode,
+                                        onUpdateGoldPrices = { g24, g22, cey, yar, tam, cum, usd, eur ->
+                                            val ok = DefterdarApi.updateGoldPrices(g24, g22, cey, yar, tam, cum, usd, eur)
+                                            if (ok) { showFeedback("Altın & döviz kurları güncellendi."); vm.refreshLedger() }
+                                            ok
+                                        }
+                                    )
+                                },
+                                mealsContent = {
+                                    MealsSection(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode
+                                    )
+                                },
+                                settingsSectionContent = { settingsSection ->
                                     SettingsScreen(
                                         initial = ui.snapshot.settings,
+                                        section = settingsSection,
                                         onSave = { updated ->
                                             scope.launch {
                                                 if (DefterdarApi.updateSettings(updated)) {
