@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -131,6 +132,32 @@ fun OverviewScreen(
                             text = if (remainingDays > 0) "$remainingDays gün kaldı" else "Dönem sonu",
                             style = DefterdarType.Caption,
                             color = DefterdarColors.InkMuted
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenExpensesWithScope("ortak") }
+                            .padding(top = DefterdarSpacing.Xs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Ortak harcama",
+                            style = DefterdarType.Caption,
+                            color = DefterdarColors.InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(DefterdarSpacing.Sm))
+                        Text(
+                            text = formatMoney(snapshot.cycleOrtak, privacyMode, cur),
+                            style = DefterdarType.AmountCaption,
+                            color = DefterdarColors.InkPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -333,11 +360,13 @@ fun OverviewScreen(
                                         )
                                     }
                                 }
+                                Spacer(Modifier.width(DefterdarSpacing.Sm))
                                 Text(
                                     text = "−${formatMoney(item.totalPrice, privacyMode, cur)}",
                                     style = DefterdarType.AmountBody,
                                     color = DefterdarColors.Expense,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             if (idx < recent.lastIndex) {
