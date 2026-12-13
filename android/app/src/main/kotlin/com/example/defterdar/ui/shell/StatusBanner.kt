@@ -1,0 +1,142 @@
+package com.example.defterdar.ui.shell
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.defterdar.data.LedgerCache
+import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarSurface
+import com.example.defterdar.ui.theme.DefterdarType
+import com.example.defterdar.update.AppReleaseInfo
+import com.example.defterdar.update.UpdatePhase
+import com.example.defterdar.update.UpdaterStatus
+
+/**
+ * Tek seferde yalnız bir bant gösterir.
+ * Öncelik sırası: Ağ hatası > Çevrimdışı kuyruk > Çevrimdışı önizleme > Uygulama güncellemesi.
+ */
+@Composable
+fun StatusBanner(
+    errorMessage: String?,
+    pendingOutboxCount: Int,
+    isOfflinePreview: Boolean,
+    offlineCachedAtMs: Long,
+    availableUpdate: AppReleaseInfo?,
+    updateStatus: UpdaterStatus,
+    onRetry: () -> Unit,
+    onFlushOutbox: () -> Unit,
+    onOpenUpdate: () -> Unit
+) {
+    val updatePhase = updateStatus.phase
+    val showUpdateBanner = availableUpdate != null && updatePhase in listOf(
+        UpdatePhase.AVAILABLE,
+        UpdatePhase.DOWNLOADING,
+        UpdatePhase.VERIFYING,
+        UpdatePhase.READY_TO_INSTALL,
+        UpdatePhase.NEEDS_INSTALL_PERMISSION
+    )
+
+    when {
+        errorMessage != null -> {
+            BannerRow(
+                text = errorMessage,
+                actionLabel = "Tekrar Dene",
+                bgColor = DefterdarColors.DangerSoft,
+                fgColor = DefterdarColors.DangerDark,
+                onAction = onRetry
+            )
+        }
+
+        pendingOutboxCount > 0 -> {
+            val prefix = if (isOfflinePreview) "Çevrimdışı • " else ""
+            BannerRow(
+                text = "${prefix}$pendingOutboxCount harcama kuyrukta bekliyor",
+                actionLabel = "Gönder",
+                bgColor = DefterdarColors.AccentSoft,
+                fgColor = DefterdarColors.Accent,
+                onAction = onFlushOutbox
+            )
+        }
+
+        isOfflinePreview -> {
+            val savedStr = LedgerCache.formatSavedTime(offlineCachedAtMs)
+            BannerRow(
+                text = if (savedStr.isNotBlank()) "Çevrimdışı önizleme • Son veri: $savedStr" else "Çevrimdışı önizleme",
+                actionLabel = "Yenile",
+                bgColor = DefterdarColors.DangerSoft,
+                fgColor = DefterdarColors.DangerDark,
+                onAction = onRetry
+            )
+        }
+
+        showUpdateBanner && availableUpdate != null -> {
+            val bannerText = when (updatePhase) {
+                UpdatePhase.DOWNLOADING -> "Defterdar v${availableUpdate.versionName} indiriliyor (%${(updateStatus.progress * 100).toInt()})"
+                UpdatePhase.VERIFYING -> "APK doğrulanıyor..."
+                UpdatePhase.READY_TO_INSTALL -> "Defterdar v${availableUpdate.versionName} kuruluma hazır"
+                UpdatePhase.NEEDS_INSTALL_PERMISSION -> "v${availableUpdate.versionName} için yükleme izni bekleniyor"
+                else -> "Yeni sürüm hazır: Defterdar v${availableUpdate.versionName}"
+            }
+            BannerRow(
+                text = bannerText,
+                actionLabel = if (updatePhase == UpdatePhase.READY_TO_INSTALL) "Kur" else "Aç",
+                bgColor = DefterdarColors.IncomeSoft,
+                fgColor = DefterdarColors.IncomeDark,
+                onAction = onOpenUpdate
+            )
+        }
+    }
+}
+
+@Composable
+private fun BannerRow(
+    text: String,
+    actionLabel: String,
+    bgColor: Color,
+    fgColor: Color,
+    onAction: () -> Unit
+) {
+    Surface(
+        color = bgColor,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                .padding(horizontal = DefterdarSpacing.Lg, vertical = DefterdarSpacing.Xs),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = text,
+                style = DefterdarType.Caption,
+                fontWeight = FontWeight.SemiBold,
+                color = fgColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onAction) {
+                Text(
+                    text = actionLabel,
+                    style = DefterdarType.Caption,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor
+                )
+            }
+        }
+    }
+}
