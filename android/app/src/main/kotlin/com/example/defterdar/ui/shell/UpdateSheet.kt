@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.defterdar.BuildConfig
 import com.example.defterdar.R
+import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -60,7 +61,8 @@ fun UpdateSheet(
         containerColor = DefterdarColors.SurfaceCard,
         shape = DefterdarCorners.TopSheetShape
     ) {
-        Column(
+        SheetSpringEnter {
+            Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = DefterdarSpacing.Lg)
@@ -359,6 +361,7 @@ fun UpdateSheet(
                     )
                 }
             }
+        }
         }
     }
 }

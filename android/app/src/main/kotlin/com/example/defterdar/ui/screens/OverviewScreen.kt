@@ -1,7 +1,13 @@
 package com.example.defterdar.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,11 +43,15 @@ import com.example.defterdar.R
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.motion.AnimatedBalanceText
+import com.example.defterdar.ui.motion.pressScale
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
+import com.example.defterdar.ui.theme.DefterdarMotion
 import com.example.defterdar.ui.theme.DefterdarSpacing
 import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
+import com.example.defterdar.ui.theme.LocalReducedMotion
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -64,6 +74,7 @@ fun OverviewScreen(
     onOpenDebts: () -> Unit
 ) {
     val cur = snapshot.settings.currency
+    val reducedMotion = LocalReducedMotion.current
     val remainingDays = computeRemainingDays(snapshot.cycleStart, snapshot.cycleEnd)
     var showBalanceDetails by remember { mutableStateOf(false) }
 
@@ -107,12 +118,12 @@ fun OverviewScreen(
                         )
                     }
 
-                    Text(
-                        text = formatMoney(snapshot.walletBalance, privacyMode, cur),
+                    AnimatedBalanceText(
+                        amount = snapshot.walletBalance,
+                        privacyMode = privacyMode,
+                        currency = cur,
                         style = DefterdarType.Amount,
-                        color = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
                     )
 
                     if (remainingDays != null) {
@@ -123,45 +134,51 @@ fun OverviewScreen(
                         )
                     }
 
-                    if (showBalanceDetails) {
-                        Spacer(Modifier.height(DefterdarSpacing.Sm))
-                        HorizontalDivider(
-                            thickness = DefterdarSurface.DividerThickness,
-                            color = DefterdarColors.Divider
-                        )
-                        Spacer(Modifier.height(DefterdarSpacing.Sm))
+                    AnimatedVisibility(
+                        visible = showBalanceDetails,
+                        enter = expandVertically(DefterdarMotion.tabSpec(reducedMotion)) + fadeIn(DefterdarMotion.tabSpec(reducedMotion)),
+                        exit = shrinkVertically(DefterdarMotion.tabSpec(reducedMotion)) + fadeOut(DefterdarMotion.tabSpec(reducedMotion))
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(DefterdarSpacing.Sm))
+                            HorizontalDivider(
+                                thickness = DefterdarSurface.DividerThickness,
+                                color = DefterdarColors.Divider
+                            )
+                            Spacer(Modifier.height(DefterdarSpacing.Sm))
 
-                        BalanceDetailRow(
-                            label = "Giren",
-                            value = "+${formatMoney(snapshot.walletInflow, privacyMode, cur)}",
-                            valueColor = DefterdarColors.Income
-                        )
-                        BalanceDetailRow(
-                            label = "Çıkan",
-                            value = "−${formatMoney(snapshot.walletOutflow, privacyMode, cur)}",
-                            valueColor = DefterdarColors.Expense
-                        )
-                        if (snapshot.cardCycleSpend > 0.0) {
                             BalanceDetailRow(
-                                label = "Kartlarda biriken",
-                                value = formatMoney(snapshot.cardCycleSpend, privacyMode, cur),
-                                valueColor = DefterdarColors.InkSecondary,
-                                onClick = onOpenDebts
+                                label = "Giren",
+                                value = "+${formatMoney(snapshot.walletInflow, privacyMode, cur)}",
+                                valueColor = DefterdarColors.Income
                             )
-                        }
-                        BalanceDetailRow(
-                            label = "Ortak harcama",
-                            value = formatMoney(snapshot.cycleOrtak, privacyMode, cur),
-                            valueColor = DefterdarColors.InkSecondary,
-                            onClick = { onOpenExpensesWithScope("ortak") }
-                        )
-                        if (snapshot.cycleSahsi > 0.0) {
                             BalanceDetailRow(
-                                label = "Şahsi harcama",
-                                value = formatMoney(snapshot.cycleSahsi, privacyMode, cur),
-                                valueColor = DefterdarColors.InkSecondary,
-                                onClick = { onOpenExpensesWithScope("sahsi") }
+                                label = "Çıkan",
+                                value = "−${formatMoney(snapshot.walletOutflow, privacyMode, cur)}",
+                                valueColor = DefterdarColors.Expense
                             )
+                            if (snapshot.cardCycleSpend > 0.0) {
+                                BalanceDetailRow(
+                                    label = "Kartlarda biriken",
+                                    value = formatMoney(snapshot.cardCycleSpend, privacyMode, cur),
+                                    valueColor = DefterdarColors.InkSecondary,
+                                    onClick = onOpenDebts
+                                )
+                            }
+                            BalanceDetailRow(
+                                label = "Ortak harcama",
+                                value = formatMoney(snapshot.cycleOrtak, privacyMode, cur),
+                                valueColor = DefterdarColors.InkSecondary,
+                                onClick = { onOpenExpensesWithScope("ortak") }
+                            )
+                            if (snapshot.cycleSahsi > 0.0) {
+                                BalanceDetailRow(
+                                    label = "Şahsi harcama",
+                                    value = formatMoney(snapshot.cycleSahsi, privacyMode, cur),
+                                    valueColor = DefterdarColors.InkSecondary,
+                                    onClick = { onOpenExpensesWithScope("sahsi") }
+                                )
+                            }
                         }
                     }
                 }
@@ -171,8 +188,10 @@ fun OverviewScreen(
             val alert = pickPrimaryAlert(snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts)
             if (alert != null) {
                 item {
+                    val alertInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = alert.onClick,
+                        interactionSource = alertInteraction,
                         shape = DefterdarCorners.CardShape,
                         color = if (alert.isDanger) DefterdarColors.DangerSoft else DefterdarColors.AccentSoft,
                         border = BorderStroke(
@@ -182,6 +201,7 @@ fun OverviewScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                            .pressScale(alertInteraction)
                     ) {
                         val fg = if (alert.isDanger) DefterdarColors.DangerDark else DefterdarColors.Accent
                         Row(

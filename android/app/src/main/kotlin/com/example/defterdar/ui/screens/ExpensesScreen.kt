@@ -39,6 +39,7 @@ import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
@@ -419,14 +420,19 @@ fun ExpensesScreen(
                                     ) {
                                         HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                                         block.items.forEachIndexed { idx, item ->
-                                            ExpenseItemRow(
-                                                item = item,
-                                                currency = cur,
-                                                privacyMode = privacyMode,
+                                            SwipeableTransactionRow(
                                                 onEdit = { editingItem = item },
-                                                onToggleScope = { onToggleScope(item.id) },
                                                 onDelete = { requestDelete(item) }
-                                            )
+                                            ) {
+                                                ExpenseItemRow(
+                                                    item = item,
+                                                    currency = cur,
+                                                    privacyMode = privacyMode,
+                                                    onEdit = { editingItem = item },
+                                                    onToggleScope = { onToggleScope(item.id) },
+                                                    onDelete = { requestDelete(item) }
+                                                )
+                                            }
                                             if (idx < block.items.lastIndex) {
                                                 HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                                             }
@@ -436,23 +442,28 @@ fun ExpensesScreen(
                             }
                         } else {
                             val item = block.items.first()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { editingItem = item }
-                                    .padding(vertical = DefterdarSpacing.Sm)
+                            SwipeableTransactionRow(
+                                onEdit = { editingItem = item },
+                                onDelete = { requestDelete(item) }
                             ) {
-                                ExpenseItemRow(
-                                    item = item,
-                                    currency = cur,
-                                    privacyMode = privacyMode,
-                                    onEdit = { editingItem = item },
-                                    onToggleScope = { onToggleScope(item.id) },
-                                    onDelete = { requestDelete(item) },
-                                    onViewPhoto = if (item.receiptPhotoFilename.isNotBlank()) {
-                                        { viewingPhotoFilename = item.receiptPhotoFilename }
-                                    } else null
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { editingItem = item }
+                                        .padding(vertical = DefterdarSpacing.Sm)
+                                ) {
+                                    ExpenseItemRow(
+                                        item = item,
+                                        currency = cur,
+                                        privacyMode = privacyMode,
+                                        onEdit = { editingItem = item },
+                                        onToggleScope = { onToggleScope(item.id) },
+                                        onDelete = { requestDelete(item) },
+                                        onViewPhoto = if (item.receiptPhotoFilename.isNotBlank()) {
+                                            { viewingPhotoFilename = item.receiptPhotoFilename }
+                                        } else null
+                                    )
+                                }
                             }
                         }
                         if (blockIdx < blocks.lastIndex) {

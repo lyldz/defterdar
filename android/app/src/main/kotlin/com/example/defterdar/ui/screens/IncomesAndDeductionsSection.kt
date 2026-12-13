@@ -40,6 +40,7 @@ import com.example.defterdar.ui.components.EditKind
 import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -110,61 +111,65 @@ fun IncomesAndDeductionsSection(
                 }
             } else {
                 itemsIndexed(snapshot.incomes, key = { _, inc -> inc.id }) { idx, inc ->
+                    val openEdit = {
+                        editTarget = IncomeEditTarget(
+                            "Geliri Düzenle",
+                            "/api/incomes/${inc.id}",
+                            listOf(
+                                EditField("title", "Açıklama", inc.title),
+                                EditField("category", "Kategori", inc.category),
+                                EditField("amount", "Tutar", plainNumber(inc.amount), EditKind.MONEY),
+                                EditField("date", "Tarih", inc.date, EditKind.DATE)
+                            )
+                        )
+                    }
+                    val openDelete = {
+                        confirmOrDelete("Geliri Sil", "\"${inc.title}\" gelir kaydını silmek istiyor musunuz?") {
+                            onDeleteIncome(inc.id)
+                        }
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
-                                .padding(vertical = DefterdarSpacing.Sm),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(inc.title, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary)
-                                Text("${inc.date} • ${inc.category}", style = DefterdarType.Caption, color = DefterdarColors.InkSecondary)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "+${formatMoney(inc.amount, privacyMode, cur)}",
-                                    style = DefterdarType.AmountBody,
-                                    color = DefterdarColors.Income
-                                )
-                                IconButton(
-                                    onClick = {
-                                        editTarget = IncomeEditTarget(
-                                            "Geliri Düzenle",
-                                            "/api/incomes/${inc.id}",
-                                            listOf(
-                                                EditField("title", "Açıklama", inc.title),
-                                                EditField("category", "Kategori", inc.category),
-                                                EditField("amount", "Tutar", plainNumber(inc.amount), EditKind.MONEY),
-                                                EditField("date", "Tarih", inc.date, EditKind.DATE)
-                                            )
-                                        )
-                                    },
-                                    modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_edit),
-                                        contentDescription = "Düzenle",
-                                        tint = DefterdarColors.InkSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                        SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                                    .padding(vertical = DefterdarSpacing.Sm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(inc.title, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary)
+                                    Text("${inc.date} • ${inc.category}", style = DefterdarType.Caption, color = DefterdarColors.InkSecondary)
                                 }
-                                IconButton(
-                                    onClick = {
-                                        confirmOrDelete("Geliri Sil", "\"${inc.title}\" gelir kaydını silmek istiyor musunuz?") {
-                                            onDeleteIncome(inc.id)
-                                        }
-                                    },
-                                    modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_trash),
-                                        contentDescription = "Sil",
-                                        tint = DefterdarColors.Danger,
-                                        modifier = Modifier.size(18.dp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "+${formatMoney(inc.amount, privacyMode, cur)}",
+                                        style = DefterdarType.AmountBody,
+                                        color = DefterdarColors.Income
                                     )
+                                    IconButton(
+                                        onClick = openEdit,
+                                        modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_edit),
+                                            contentDescription = "Düzenle",
+                                            tint = DefterdarColors.InkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = openDelete,
+                                        modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_trash),
+                                            contentDescription = "Sil",
+                                            tint = DefterdarColors.Danger,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -191,66 +196,70 @@ fun IncomesAndDeductionsSection(
                 }
             } else {
                 itemsIndexed(snapshot.bankDeductions, key = { _, d -> d.id }) { idx, d ->
+                    val openEdit = {
+                        editTarget = IncomeEditTarget(
+                            "Kesintiyi Düzenle",
+                            "/api/bank-deductions/${d.id}",
+                            listOf(
+                                EditField("title", "Açıklama", d.title),
+                                EditField("category", "Kategori", d.category),
+                                EditField("bank_name", "Banka", d.bankName),
+                                EditField("amount", "Tutar", plainNumber(d.amount), EditKind.MONEY),
+                                EditField("date", "Tarih", d.date, EditKind.DATE)
+                            )
+                        )
+                    }
+                    val openDelete = {
+                        confirmOrDelete("Kesintiyi Sil", "\"${d.title}\" banka kesintisini silmek istiyor musunuz?") {
+                            onDeleteDeduction(d.id)
+                        }
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
-                                .padding(vertical = DefterdarSpacing.Sm),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(d.title, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary)
-                                Text(
-                                    "${d.date} • ${d.bankName} • ${d.category}",
-                                    style = DefterdarType.Caption,
-                                    color = DefterdarColors.InkSecondary
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "−${formatMoney(d.amount, privacyMode, cur)}",
-                                    style = DefterdarType.AmountBody,
-                                    color = DefterdarColors.Expense
-                                )
-                                IconButton(
-                                    onClick = {
-                                        editTarget = IncomeEditTarget(
-                                            "Kesintiyi Düzenle",
-                                            "/api/bank-deductions/${d.id}",
-                                            listOf(
-                                                EditField("title", "Açıklama", d.title),
-                                                EditField("category", "Kategori", d.category),
-                                                EditField("bank_name", "Banka", d.bankName),
-                                                EditField("amount", "Tutar", plainNumber(d.amount), EditKind.MONEY),
-                                                EditField("date", "Tarih", d.date, EditKind.DATE)
-                                            )
-                                        )
-                                    },
-                                    modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_edit),
-                                        contentDescription = "Düzenle",
-                                        tint = DefterdarColors.InkSecondary,
-                                        modifier = Modifier.size(18.dp)
+                        SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                                    .padding(vertical = DefterdarSpacing.Sm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(d.title, style = DefterdarType.BodyStrong, color = DefterdarColors.InkPrimary)
+                                    Text(
+                                        "${d.date} • ${d.bankName} • ${d.category}",
+                                        style = DefterdarType.Caption,
+                                        color = DefterdarColors.InkSecondary
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        confirmOrDelete("Kesintiyi Sil", "\"${d.title}\" banka kesintisini silmek istiyor musunuz?") {
-                                            onDeleteDeduction(d.id)
-                                        }
-                                    },
-                                    modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_trash),
-                                        contentDescription = "Sil",
-                                        tint = DefterdarColors.Danger,
-                                        modifier = Modifier.size(18.dp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "−${formatMoney(d.amount, privacyMode, cur)}",
+                                        style = DefterdarType.AmountBody,
+                                        color = DefterdarColors.Expense
                                     )
+                                    IconButton(
+                                        onClick = openEdit,
+                                        modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_edit),
+                                            contentDescription = "Düzenle",
+                                            tint = DefterdarColors.InkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = openDelete,
+                                        modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_trash),
+                                            contentDescription = "Sil",
+                                            tint = DefterdarColors.Danger,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

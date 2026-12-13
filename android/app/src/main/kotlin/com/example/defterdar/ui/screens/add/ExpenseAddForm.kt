@@ -1,6 +1,7 @@
 package com.example.defterdar.ui.screens.add
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import com.example.defterdar.ui.components.CategoryPickerDialog
 import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.motion.pressScale
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -392,6 +394,8 @@ fun ExpenseAddForm(
         }
 
         // 6. Alt aksiyon satırı: Fiş tara | KAYDET
+        val scanInteraction = remember { MutableInteractionSource() }
+        val saveInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
@@ -399,10 +403,12 @@ fun ExpenseAddForm(
             OutlinedButton(
                 onClick = onOpenScanner,
                 enabled = !isSaving,
+                interactionSource = scanInteraction,
                 shape = DefterdarCorners.CardShape,
                 modifier = Modifier
                     .weight(0.45f)
                     .height(DefterdarSurface.MinTouchTarget)
+                    .pressScale(scanInteraction, enabled = !isSaving)
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_camera),
@@ -439,11 +445,13 @@ fun ExpenseAddForm(
                     }
                 },
                 enabled = !isSaving,
+                interactionSource = saveInteraction,
                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
                 shape = DefterdarCorners.CardShape,
                 modifier = Modifier
                     .weight(0.55f)
                     .height(DefterdarSurface.MinTouchTarget)
+                    .pressScale(saveInteraction, enabled = !isSaving)
             ) {
                 Text(
                     text = if (isSaving) "Kaydediliyor..." else "KAYDET",
