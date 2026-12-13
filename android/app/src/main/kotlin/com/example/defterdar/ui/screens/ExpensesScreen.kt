@@ -180,8 +180,22 @@ fun ExpensesScreen(
     val selectedGroupName = remember(selectedGroupId, snapshot.groups) {
         snapshot.groups.firstOrNull { it.id == selectedGroupId }?.name
     }
-    val filterSummary = remember(filtered, scopeFilter, selectedGroupName, onlyWithPhoto) {
-        computeExpenseFilterSummary(filtered, scopeFilter, selectedGroupName, onlyWithPhoto)
+    val filterSummary = remember(
+        filtered,
+        scopeFilter,
+        selectedGroupName,
+        onlyWithPhoto,
+        snapshot.cycleStart,
+        snapshot.cycleEnd
+    ) {
+        computeExpenseFilterSummary(
+            items = filtered,
+            scopeFilter = scopeFilter,
+            selectedGroupName = selectedGroupName,
+            onlyWithPhoto = onlyWithPhoto,
+            cycleStart = snapshot.cycleStart,
+            cycleEnd = snapshot.cycleEnd
+        )
     }
 
     Column(
@@ -627,6 +641,7 @@ private fun ExpenseDetailSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = DefterdarSpacing.Lg)
                     .padding(bottom = DefterdarSpacing.Xl),
                 verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
