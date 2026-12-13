@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +41,10 @@ import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarCorners
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarSurface
+import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.theme.moneyStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -338,28 +343,31 @@ fun ExpensesScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = DefterdarSpacing.Lg, vertical = DefterdarSpacing.Sm),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(blocks, key = { it.key }) { block ->
+                    itemsIndexed(blocks, key = { _, b -> b.key }) { blockIdx, block ->
                         if (block.isReceiptGroup) {
                             val isExpanded = expandedReceipts.contains(block.key)
-                            DefterdarCard(
-                                onClick = {
-                                    expandedReceipts = if (isExpanded) expandedReceipts - block.key else expandedReceipts + block.key
-                                }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedReceipts = if (isExpanded) expandedReceipts - block.key else expandedReceipts + block.key
+                                    }
+                                    .padding(vertical = DefterdarSpacing.Md)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = block.merchant,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            style = DefterdarType.BodyStrong,
                                             color = DefterdarColors.InkPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -367,50 +375,49 @@ fun ExpensesScreen(
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = "${block.date} • ${block.items.size} kalem • ${block.paymentMethod}",
-                                            fontSize = 12.sp,
+                                            style = DefterdarType.Caption,
                                             color = DefterdarColors.InkSecondary
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             text = formatMoney(block.total, privacyMode, cur),
-                                            style = moneyStyle(15, FontWeight.ExtraBold),
-                                            color = DefterdarColors.InkPrimary
+                                            style = DefterdarType.AmountBody,
+                                            color = DefterdarColors.Expense
                                         )
                                         Text(
-                                            text = if (isExpanded) "Gizle" else "Kalemleri Gör",
-                                            fontSize = 11.sp,
+                                            text = if (isExpanded) "Gizle ▴" else "Kalemleri Gör ▾",
+                                            style = DefterdarType.Caption,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = DefterdarColors.BrandNavy
+                                            color = DefterdarColors.Accent
                                         )
                                     }
                                 }
 
                                 if (block.photoFilename.isNotBlank()) {
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(DefterdarSpacing.Sm))
                                     OutlinedButton(
                                         onClick = { viewingPhotoFilename = block.photoFilename },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(34.dp)
+                                        shape = DefterdarCorners.CardShape,
+                                        modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
                                     ) {
                                         Icon(
                                             painter = painterResource(id = R.drawable.ic_photo),
                                             contentDescription = null,
-                                            tint = DefterdarColors.BrandNavy,
-                                            modifier = Modifier.size(15.dp)
+                                            tint = DefterdarColors.Accent,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Fiş Fotoğrafını Gör", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.width(DefterdarSpacing.Sm))
+                                        Text("Fiş Fotoğrafını Gör", style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
 
                                 AnimatedVisibility(visible = isExpanded) {
                                     Column(
-                                        modifier = Modifier.padding(top = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(top = DefterdarSpacing.Md, start = DefterdarSpacing.Md),
+                                        verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
                                     ) {
-                                        HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
+                                        HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                                         block.items.forEachIndexed { idx, item ->
                                             ExpenseItemRow(
                                                 item = item,
@@ -421,7 +428,7 @@ fun ExpensesScreen(
                                                 onDelete = { requestDelete(item) }
                                             )
                                             if (idx < block.items.lastIndex) {
-                                                HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
+                                                HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                                             }
                                         }
                                     }
@@ -429,7 +436,12 @@ fun ExpensesScreen(
                             }
                         } else {
                             val item = block.items.first()
-                            DefterdarCard(onClick = { editingItem = item }) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { editingItem = item }
+                                    .padding(vertical = DefterdarSpacing.Sm)
+                            ) {
                                 ExpenseItemRow(
                                     item = item,
                                     currency = cur,
@@ -442,6 +454,9 @@ fun ExpensesScreen(
                                     } else null
                                 )
                             }
+                        }
+                        if (blockIdx < blocks.lastIndex) {
+                            HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                         }
                     }
                 }
@@ -583,8 +598,11 @@ private fun ExpenseItemRow(
                     onClick = { if (!item.lockScope) onToggleScope() },
                     enabled = !item.lockScope,
                     shape = RoundedCornerShape(999.dp),
-                    color = if (isSahsi) DefterdarColors.IndigoSoft else DefterdarColors.EmeraldSoft,
-                    border = BorderStroke(1.dp, if (isSahsi) DefterdarColors.IndigoBorder else DefterdarColors.EmeraldBorder)
+                    color = if (isSahsi) DefterdarColors.AccentSoft else DefterdarColors.SurfaceSubtle,
+                    border = BorderStroke(
+                        DefterdarSurface.DividerThickness,
+                        if (isSahsi) DefterdarColors.AccentBorder else DefterdarColors.Divider
+                    )
                 ) {
                     Text(
                         text = when {
@@ -593,9 +611,9 @@ private fun ExpenseItemRow(
                             isSahsi -> "Şahsi ⇄"
                             else -> "Ortak Ev ⇄"
                         },
-                        fontSize = 11.sp,
+                        style = DefterdarType.Caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark,
+                        color = if (isSahsi) DefterdarColors.Accent else DefterdarColors.InkSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }

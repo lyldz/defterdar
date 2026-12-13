@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -24,13 +25,14 @@ import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 
 /**
- * İşlemler sekmesi kabuğu: Giderler ve Analiz (grafikler, önceki dönem özeti, market etiketleri).
+ * İşlemler sekmesi kabuğu: Giderler, Gelirler (maaş/ek gelir/kesintiler) ve Analiz.
  */
 @Composable
 fun TransactionsHost(
     selectedSubTab: Int,
     onSelectSubTab: (Int) -> Unit,
     expensesContent: @Composable () -> Unit,
+    incomesContent: @Composable () -> Unit,
     analysisContent: @Composable () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -51,9 +53,15 @@ fun TransactionsHost(
                     modifier = Modifier.weight(1f)
                 )
                 TransactionsPill(
-                    label = "Analiz",
+                    label = "Gelirler",
                     selected = selectedSubTab == 1,
                     onClick = { onSelectSubTab(1) },
+                    modifier = Modifier.weight(1f)
+                )
+                TransactionsPill(
+                    label = "Analiz",
+                    selected = selectedSubTab == 2,
+                    onClick = { onSelectSubTab(2) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -63,10 +71,10 @@ fun TransactionsHost(
             color = DefterdarColors.Divider
         )
         Box(modifier = Modifier.fillMaxSize()) {
-            if (selectedSubTab == 0) {
-                expensesContent()
-            } else {
-                analysisContent()
+            when (selectedSubTab) {
+                0 -> expensesContent()
+                1 -> incomesContent()
+                else -> analysisContent()
             }
         }
     }
@@ -89,12 +97,17 @@ private fun TransactionsPill(
         ),
         modifier = modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = DefterdarSpacing.Xs)
+        ) {
             Text(
                 text = label,
                 style = DefterdarType.Body,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) DefterdarColors.Accent else DefterdarColors.InkSecondary
+                color = if (selected) DefterdarColors.Accent else DefterdarColors.InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
