@@ -64,7 +64,27 @@ def get_previous_cycle(start_iso: str, cycle_start_day: int = 15) -> Tuple[str, 
     return get_15_to_14_cycle(dt, cycle_start_day=cycle_start_day)
 
 
-def list_available_cycles(ledger: Dict[str, Any], ref_now: Optional[datetime] = None) -> List[Dict[str, str]]:
+def is_shared_visible_expense(expense: Dict[str, Any]) -> bool:
+    """Returns True only if an expense is strictly shared ('ortak') and not Vodafone/Taş Ocağı."""
+    if not isinstance(expense, dict):
+        return False
+    if expense.get("expense_scope") != "ortak":
+        return False
+    if expense.get("is_tas_ocagi") or expense.get("bill_subtype") == "vodafone_sahsi":
+        return False
+    checked = enforce_bill_and_special_rules(copy.deepcopy(expense))
+    if checked.get("expense_scope") != "ortak":
+        return False
+    if checked.get("is_tas_ocagi") or checked.get("bill_subtype") == "vodafone_sahsi":
+        return False
+    return True
+
+
+def list_available_cycles(
+    ledger: Dict[str, Any],
+    ref_now: Optional[datetime] = None,
+    expenses_override: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, str]]:
     now = ref_now or datetime.now()
     c_day = int(ledger.get("settings", {}).get("cycle_start_day", 15) or 15)
     cur_s, cur_e, cur_l = get_15_to_14_cycle(now, cycle_start_day=c_day)
@@ -74,7 +94,8 @@ def list_available_cycles(ledger: Dict[str, Any], ref_now: Optional[datetime] = 
     prev_s, prev_e, prev_l = get_previous_cycle(cur_s, cycle_start_day=c_day)
     cycles_map.setdefault(prev_s, {"start": prev_s, "end": prev_e, "label": prev_l, "is_current": False})
 
-    for e in ledger.get("expenses", []):
+    source_expenses = expenses_override if expenses_override is not None else ledger.get("expenses", [])
+    for e in source_expenses:
         dt_str = e.get("date", "")
         if len(dt_str) == 10:
             try:
@@ -204,22 +225,13 @@ def compute_summary(
     month_prefix = now.strftime("%Y-%m")
 
     settings = ledger.get("settings", {})
+    is_restricted = viewer_user_id != "user_1"
     c_day = int(settings.get("cycle_start_day", 15) or 15)
     cur_start, cur_end, cur_label = get_15_to_14_cycle(now, cycle_start_day=c_day)
-    available_cycles = list_available_cycles(ledger, now)
-
-    if selected_cycle_start:
-        matched = next((c for c in available_cycles if c["start"] == selected_cycle_start), None)
-        if matched:
-            cycle_start, cycle_end, cycle_label = matched["start"], matched["end"], matched["label"]
-        else:
-            cycle_start, cycle_end, cycle_label = cur_start, cur_end, cur_label
-    else:
-        cycle_start, cycle_end, cycle_label = cur_start, cur_end, cur_label
 
     prices = settings.get("gold_prices", {})
     users = settings.get("users", [])
-    opening_balance = float(settings.get("opening_balance", 0.0))
+    opening_balance = 0.0 if is_restricted else float(settings.get("opening_balance", 0.0))
     enforce_rules = bool(settings.get("enforce_special_rules", True))
 
     raw_expenses = [
@@ -233,32 +245,51 @@ def compute_summary(
     raw_aidat = copy.deepcopy(ledger.get("aidat_ledger", []))
     raw_settlements = copy.deepcopy(ledger.get("settlements", []))
 
-    # Privacy isolation: If User 2 is logged in, hide User 1's personal ('sahsi') expenses & private debts/incomes
-    if viewer_user_id == "user_2":
-        visible_expenses = [
-            e for e in raw_expenses
-            if e.get("expense_scope") == "ortak" or e.get("paid_by") == "user_2"
-        ]
-        visible_incomes = [i for i in raw_incomes if i.get("user_id") == "user_2"]
-        visible_deductions = [d for d in raw_deductions if d.get("user_id") == "user_2"]
-        visible_cards = [c for c in raw_cards if c.get("user_id") == "user_2"]
-        visible_hand_debts = [h for h in raw_hand_debts if h.get("user_id") == "user_2"]
+    # Privacy isolation: non-owner viewers only see strictly shared ('ortak') expenses
+    if is_restricted:
+        visible_expenses = []
+        for e in raw_expenses:
+            if is_shared_visible_expense(e):
+                e["card_id"] = ""
+                visible_expenses.append(e)
+        visible_incomes = []
+        visible_deductions = []
+        visible_cards = []
+        visible_hand_debts = []
+        available_cycles = list_available_cycles(ledger, now, expenses_override=visible_expenses)
     else:
         visible_expenses = raw_expenses
         visible_incomes = raw_incomes
         visible_deductions = raw_deductions
         visible_cards = raw_cards
         visible_hand_debts = raw_hand_debts
+        available_cycles = list_available_cycles(ledger, now)
 
-    # Auto-seal previous cycle on/after cycle_start_day (if enabled)
+    if selected_cycle_start:
+        matched = next((c for c in available_cycles if c["start"] == selected_cycle_start), None)
+        if matched:
+            cycle_start, cycle_end, cycle_label = matched["start"], matched["end"], matched["label"]
+        else:
+            cycle_start, cycle_end, cycle_label = cur_start, cur_end, cur_label
+    else:
+        cycle_start, cycle_end, cycle_label = cur_start, cur_end, cur_label
+
+    # Auto-seal previous cycle on/after cycle_start_day (only for owner; restricted viewers get shared-only stats)
     prev_s, prev_e, prev_l = get_previous_cycle(cur_start, cycle_start_day=c_day)
-    prev_closing_stats = _compute_cycle_stats(
-        raw_expenses, raw_incomes, raw_deductions, raw_cards, raw_hand_debts,
-        raw_settlements, users, prev_s, prev_e, prev_l
-    )
-    prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
-    if bool(settings.get("auto_closing_snapshot", True)) and today_str >= cur_start and (prev_closing_stats["cycle_total"] > 0 or prev_closing_stats["cycle_income"] > 0):
-        save_closing_snapshot(prev_e, prev_closing_stats)
+    if is_restricted:
+        prev_closing_stats = _compute_cycle_stats(
+            visible_expenses, [], [], [], [],
+            raw_settlements, users, prev_s, prev_e, prev_l
+        )
+        prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
+    else:
+        prev_closing_stats = _compute_cycle_stats(
+            raw_expenses, raw_incomes, raw_deductions, raw_cards, raw_hand_debts,
+            raw_settlements, users, prev_s, prev_e, prev_l
+        )
+        prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
+        if bool(settings.get("auto_closing_snapshot", True)) and today_str >= cur_start and (prev_closing_stats["cycle_total"] > 0 or prev_closing_stats["cycle_income"] > 0):
+            save_closing_snapshot(prev_e, prev_closing_stats)
 
     # Current/selected cycle stats
     cycle_stats = _compute_cycle_stats(
@@ -419,7 +450,7 @@ def compute_summary(
     gold_breakdown: Dict[str, float] = {}
 
     # Bütçe limitleri (grup başına, dönemlik) ve kartların bu dönemki harcaması
-    budgets = ledger.get("budgets", {}) or {}
+    budgets = {} if is_restricted else (ledger.get("budgets", {}) or {})
     for gid, g in by_group.items():
         g["budget"] = round(float(budgets.get(gid, 0) or 0), 2)
     for c in visible_cards:
@@ -451,16 +482,57 @@ def compute_summary(
 
     # True Live Wallet Balance (Hesapta Kalan Para):
     # Giren (Açılış + Gelirler) - Hesaptan Anında Çıkan (Banka Kesintileri + Nakit/Debit Harcamalar + Kart Ödemeleri + Nakit Borç Ödemeleri)
-    total_inflow = round(opening_balance + total_income, 2)
-    total_cash_outflow = round(total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl, 2)
-    wallet_balance = round(total_inflow - total_cash_outflow, 2)
+    if is_restricted:
+        total_inflow = 0.0
+        total_cash_outflow = 0.0
+        wallet_balance = 0.0
+        wallet_payload = {
+            "opening_balance": 0.0,
+            "total_inflow": 0.0,
+            "total_cash_outflow": 0.0,
+            "wallet_balance": 0.0,
+            "credit_card_accumulated_all": 0.0,
+            "credit_card_cycle_spend": 0.0,
+        }
+    else:
+        total_inflow = round(opening_balance + total_income, 2)
+        total_cash_outflow = round(total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl, 2)
+        wallet_balance = round(total_inflow - total_cash_outflow, 2)
+        wallet_payload = {
+            "opening_balance": round(opening_balance, 2),
+            "total_inflow": total_inflow,
+            "total_cash_outflow": total_cash_outflow,
+            "wallet_balance": wallet_balance,
+            "credit_card_accumulated_all": round(credit_card_expenses_all, 2),
+            "credit_card_cycle_spend": cycle_stats["cycle_card_expenses"],
+        }
 
     # Is today cycle_start_day or +1 (and morning closing banner setting is enabled)?
     show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True)) and (now.day in (c_day, c_day + 1))
 
+    if is_restricted:
+        vis_by_receipt: Dict[str, List[Dict[str, Any]]] = {}
+        for e in visible_expenses:
+            rid = e.get("receipt_id")
+            if rid:
+                vis_by_receipt.setdefault(rid, []).append(e)
+        visible_receipts = []
+        for r in ledger.get("receipts", []):
+            rid = r.get("id")
+            if rid in vis_by_receipt:
+                rc = copy.deepcopy(r)
+                rc["item_count"] = len(vis_by_receipt[rid])
+                rc["total_amount"] = round(sum(float(x.get("total_price", 0)) for x in vis_by_receipt[rid]), 2)
+                visible_receipts.append(rc)
+        safe_settings = {k: v for k, v in settings.items() if k != "users"}
+        safe_settings["opening_balance"] = 0.0
+    else:
+        visible_receipts = ledger.get("receipts", [])
+        safe_settings = {k: v for k, v in settings.items() if k != "users"}
+
     safe_ledger = {
         "settings": {
-            **{k: v for k, v in settings.items() if k != "users"},
+            **safe_settings,
             "users": [
                 {"id": u["id"], "name": u["name"], "role": u["role"], "color": u.get("color", "#3b82f6"), "enabled": u.get("enabled", True)}
                 for u in users
@@ -469,18 +541,17 @@ def compute_summary(
         "categories": ledger.get("categories", {}),
         "incomes": visible_incomes,
         "bank_deductions": visible_deductions,
-        "receipts": ledger.get("receipts", []),
+        "receipts": visible_receipts,
         "expenses": visible_expenses,
         "credit_cards": visible_cards,
         "hand_debts": visible_hand_debts,
         "aidat_ledger": raw_aidat,
         "settlements": raw_settlements,
-        "custom_entries": ledger.get("custom_entries", []),
+        "custom_entries": [] if is_restricted else ledger.get("custom_entries", []),
         # Tekrarlayan işlemler: güncel dönemde eklenip eklenmediği işaretli
-        "recurring": [
+        "recurring": [] if is_restricted else [
             {**r, "done_this_cycle": cur_start in r.get("applied_cycles", [])}
             for r in ledger.get("recurring", [])
-            if viewer_user_id != "user_2" or r.get("user_id") == "user_2"
         ],
     }
 
@@ -489,16 +560,9 @@ def compute_summary(
         "viewer_user_id": viewer_user_id,
         "available_cycles": available_cycles,
         **cycle_stats,
-        "wallet": {
-            "opening_balance": round(opening_balance, 2),
-            "total_inflow": total_inflow,
-            "total_cash_outflow": total_cash_outflow,
-            "wallet_balance": wallet_balance,
-            "credit_card_accumulated_all": round(credit_card_expenses_all, 2),
-            "credit_card_cycle_spend": cycle_stats["cycle_card_expenses"],
-        },
+        "wallet": wallet_payload,
         "previous_closing": prev_closing_stats,
-        "closings_archive": load_all_closings(),
+        "closings_archive": [] if is_restricted else load_all_closings(),
         "show_morning_closing_banner": show_morning_closing_banner,
         "daily_expenses": round(daily_expenses, 2),
         "weekly_expenses": round(weekly_expenses, 2),
