@@ -16,10 +16,10 @@ private val DarkColorScheme = darkColorScheme(
     onSecondary = Color(0xFF0B1220),
     secondaryContainer = DarkDefterdarPalette.emeraldSoft,
     onSecondaryContainer = DarkDefterdarPalette.emeraldDark,
-    tertiary = DarkDefterdarPalette.gold,
+    tertiary = DarkDefterdarPalette.brandNavy,
     onTertiary = Color(0xFF0B1220),
-    tertiaryContainer = DarkDefterdarPalette.goldSoft,
-    onTertiaryContainer = DarkDefterdarPalette.goldDark,
+    tertiaryContainer = DarkDefterdarPalette.surfaceSubtle,
+    onTertiaryContainer = DarkDefterdarPalette.inkSecondary,
     error = DarkDefterdarPalette.coral,
     onError = Color.White,
     errorContainer = DarkDefterdarPalette.coralSoft,
@@ -43,10 +43,10 @@ private val LightColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = LightDefterdarPalette.emeraldSoft,
     onSecondaryContainer = LightDefterdarPalette.emeraldDark,
-    tertiary = LightDefterdarPalette.gold,
+    tertiary = LightDefterdarPalette.brandNavy,
     onTertiary = Color.White,
-    tertiaryContainer = LightDefterdarPalette.goldSoft,
-    onTertiaryContainer = LightDefterdarPalette.goldDark,
+    tertiaryContainer = LightDefterdarPalette.surfaceSubtle,
+    onTertiaryContainer = LightDefterdarPalette.inkSecondary,
     error = LightDefterdarPalette.coral,
     onError = Color.White,
     errorContainer = LightDefterdarPalette.coralSoft,
@@ -65,15 +65,20 @@ private val LightColorScheme = lightColorScheme(
 fun DefterdarTheme(
     darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
+    reducedMotion: Boolean = rememberReducedMotion(),
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val palette = if (darkTheme) DarkDefterdarPalette else LightDefterdarPalette
 
-    CompositionLocalProvider(LocalDefterdarPalette provides palette) {
+    CompositionLocalProvider(
+        LocalDefterdarPalette provides palette,
+        LocalReducedMotion provides reducedMotion
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
+            shapes = DefterdarMaterialShapes,
             content = content
         )
     }

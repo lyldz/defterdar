@@ -6,68 +6,85 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val Typography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
+/**
+ * Defterdar tipografi ölçeği:
+ * - Telefonun kendi sistem yazı tipi ([FontFamily.Default])
+ * - 4 sabit boy: Tutar 34sp, Başlık 18sp, Metin 15sp, Küçük 12sp
+ * - Tüm tutarlar eşit genişlikli rakamlarla (`tnum`)
+ */
+object DefterdarType {
+    const val AmountSp = 34
+    const val TitleSp = 18
+    const val BodySp = 15
+    const val CaptionSp = 12
+
+    val Amount = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = AmountSp.sp,
+        lineHeight = 40.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.3).sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = (-0.1).sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp
     )
+
+    val Title = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = TitleSp.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp
+    )
+
+    val Body = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = BodySp.sp,
+        lineHeight = 22.sp
+    )
+
+    val BodyMedium = Body.copy(fontWeight = FontWeight.Medium)
+
+    val BodyStrong = Body.copy(fontWeight = FontWeight.SemiBold)
+
+    val Caption = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = CaptionSp.sp,
+        lineHeight = 16.sp
+    )
+
+    /** Eşit genişlikli rakamlı tutar stilleri. */
+    val AmountTitle = Title.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+    val AmountBody = Body.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    val AmountCaption = Caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+}
+
+val Typography = Typography(
+    displayLarge = DefterdarType.Amount,
+    displayMedium = DefterdarType.Amount,
+    displaySmall = DefterdarType.Amount,
+    headlineLarge = DefterdarType.Title,
+    headlineMedium = DefterdarType.Title,
+    headlineSmall = DefterdarType.Title,
+    titleLarge = DefterdarType.Title,
+    titleMedium = DefterdarType.Title,
+    titleSmall = DefterdarType.BodyStrong,
+    bodyLarge = DefterdarType.Body,
+    bodyMedium = DefterdarType.Body,
+    bodySmall = DefterdarType.Caption,
+    labelLarge = DefterdarType.BodyStrong,
+    labelMedium = DefterdarType.Caption,
+    labelSmall = DefterdarType.Caption
 )
 
 /** Tüm parasal tutarlarda hizalı rakam (tabular-nums) görünümü için yardımcı stil. */
-fun moneyStyle(sizeSp: Int = 16, weight: FontWeight = FontWeight.Bold): TextStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
+fun moneyStyle(
+    sizeSp: Int = DefterdarType.BodySp,
+    weight: FontWeight = FontWeight.Bold
+): TextStyle = TextStyle(
+    fontFamily = FontFamily.Default,
     fontWeight = weight,
     fontSize = sizeSp.sp,
-    letterSpacing = (-0.2).sp,
+    letterSpacing = if (sizeSp >= DefterdarType.AmountSp) (-0.5).sp else (-0.2).sp,
     fontFeatureSettings = "tnum"
 )
