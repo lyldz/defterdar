@@ -48,7 +48,6 @@ import com.example.defterdar.ui.screens.DebtsScreen
 import com.example.defterdar.ui.screens.EntryScreen
 import com.example.defterdar.ui.screens.ExpensesScreen
 import com.example.defterdar.ui.screens.OverviewScreen
-import com.example.defterdar.ui.screens.PinLockScreen
 import com.example.defterdar.ui.screens.SettingsScreen
 import com.example.defterdar.ui.shell.CyclePickerSheet
 import com.example.defterdar.ui.shell.DefterdarBottomBar
