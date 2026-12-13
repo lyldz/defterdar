@@ -190,8 +190,10 @@ class DefterdarE2ETest {
 
     private fun openMorePage(title: String) {
         nav("Diğer")
+        waitSnackGone()
         if (exists(hasText("‹ Diğer") and hasClickAction())) {
             click("‹ Diğer")
+            waitFor(hasText("Planlama"), 10_000, "Diğer menüsü")
         }
         scrollTo(hasText(title))
         click(title)
@@ -577,7 +579,7 @@ class DefterdarE2ETest {
         scrollTo(hasSetTextAction() and hasText("Bildirim (ms)"))
         type("Bildirim (ms)", "3000"); hideKeyboard()
         scrollTo(hasText("Ayarları Kaydet"))
-        click("Ayarları Kaydet")
+        timed("ayar kaydet") { click("Ayarları Kaydet"); waitText("Ayarlar kaydedildi.") }
         shot("15_ayarlar_ocr")
 
         openMorePage("Güvenlik & Sunucu")
