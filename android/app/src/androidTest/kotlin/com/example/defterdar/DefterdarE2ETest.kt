@@ -583,10 +583,12 @@ class DefterdarE2ETest {
         shot("15_ayarlar_ocr")
 
         openMorePage("Güvenlik & Sunucu")
+        scrollTo(hasText("Güncellemeleri Denetle"))
         assertTrue("Güncelleme denetle yok", exists(hasText("Güncellemeleri Denetle")))
         shot("15_ayarlar_guvenlik")
 
         // 7) Kilitle → taslak sıfırlama doğrulaması → tekrar giriş
+        nav("Özet")
         openAddPanel()
         selectAddKind("Harcama")
         rule.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("987,65")
