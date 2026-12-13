@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +44,7 @@ import com.example.defterdar.ui.components.EditField
 import com.example.defterdar.ui.components.EditKind
 import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
+import com.example.defterdar.ui.computeIncomesCycleSummary
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.motion.SwipeableTransactionRow
@@ -87,8 +90,14 @@ fun IncomesAndDeductionsSection(
     var editTarget by remember { mutableStateOf<IncomeEditTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<IncomeDeleteTarget?>(null) }
 
-    val totalIncomes = remember(snapshot.incomes) { snapshot.incomes.sumOf { it.amount } }
-    val totalDeductions = remember(snapshot.bankDeductions) { snapshot.bankDeductions.sumOf { it.amount } }
+    val incomeSummary = remember(snapshot.incomes, snapshot.bankDeductions, snapshot.cycleStart, snapshot.cycleEnd) {
+        computeIncomesCycleSummary(
+            incomes = snapshot.incomes,
+            deductions = snapshot.bankDeductions,
+            cycleStart = snapshot.cycleStart,
+            cycleEnd = snapshot.cycleEnd
+        )
+    }
 
     fun confirmOrDelete(title: String, msg: String, action: () -> Unit) {
         if (snapshot.settings.confirmBeforeDelete) {
@@ -97,6 +106,8 @@ fun IncomesAndDeductionsSection(
             action()
         }
     }
+
+    val incomePrefix = if (incomeSummary.isCycleScoped) "Bu dönem - " else ""
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -108,17 +119,17 @@ fun IncomesAndDeductionsSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Gelir: +${formatMoney(totalIncomes, privacyMode, cur)} · ${snapshot.incomes.size} kayıt",
+                text = "${incomePrefix}Gelir: +${formatMoney(incomeSummary.incomeTotal, privacyMode, cur)} · ${incomeSummary.incomeCount} kayıt",
                 style = DefterdarType.AmountCaption,
                 color = DefterdarColors.IncomeDark,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (snapshot.bankDeductions.isNotEmpty()) {
+            if (incomeSummary.deductionCount > 0) {
                 Spacer(Modifier.width(DefterdarSpacing.Sm))
                 Text(
-                    text = "Kesinti: −${formatMoney(totalDeductions, privacyMode, cur)}",
+                    text = "Kesinti: −${formatMoney(incomeSummary.deductionTotal, privacyMode, cur)}",
                     style = DefterdarType.AmountCaption,
                     color = DefterdarColors.InkSecondary,
                     maxLines = 1,
@@ -280,6 +291,7 @@ fun IncomesAndDeductionsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = DefterdarSpacing.Lg)
                         .padding(bottom = DefterdarSpacing.Xl),
                     verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
