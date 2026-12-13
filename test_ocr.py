@@ -1,0 +1,195 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import app as defterdar_app
+import storage
+from pdf_parser import parse_receipt_or_statement_text
+
+
+class TestReceiptOcrParser(unittest.TestCase):
+    def test_weighted_produce_discount_and_bag_lines(self):
+        sample = """
+        BİM BİRLEŞİK MAĞAZALAR A.Ş.
+        TARİH: 02.12.2026
+        0,750 KG X 49,90 TL
+        DOMATES MANAV %01 *37,43
+        SÜT 1L %01 *32,50
+        KAMPANYA İNDİRİMİ %01 -5,00
+        2 ADET X 0,50 TL
+        ALIŞVERİŞ POŞETİ %20 *1,00
+        TOPKDV *2,10
+        TOPLAM *65,93
+        TEMASSIZ KART *65,93
+        """
+        res = parse_receipt_or_statement_text(sample)
+        self.assertEqual(res["date"], "2026-12-02")
+        self.assertEqual(res["merchant_tag"], "#BİM")
+        self.assertEqual(res["item_count"], 4)
+        self.assertEqual(res["bag_count"], 2)
+        self.assertAlmostEqual(res["total_amount"], 65.93, places=2)
+        # Discount item must be negative
+        disc = [i for i in res["items"] if "KAMPANYA" in i["item_name"].upper()][0]
+        self.assertEqual(disc["total_price"], -5.0)
+        # Weighted item must carry 0.75 kg quantity
+        tom = [i for i in res["items"] if "DOMATES" in i["item_name"].upper()][0]
+        self.assertAlmostEqual(tom["quantity"], 0.75, places=2)
+
+    def test_fuel_receipt_invalid_date_and_unit_price_line_filtered(self):
+        sample_bogus_date = """
+        KOÇLAR PETROL ÜRÜNLERİ SANAYİ
+        03-17-0096 15:13
+        16,310 LI X 45,99
+        | OTO L.PG “420 *750,00
+        TOPLAM *750,00
+        K.KARTI/B.KARTI *750,00
+        """
+        res1 = parse_receipt_or_statement_text(sample_bogus_date, default_date="2026-12-03")
+        self.assertEqual(res1["date"], "2026-12-03")
+        self.assertEqual(res1["item_count"], 1)
+        self.assertAlmostEqual(res1["items"][0]["total_price"], 750.0, places=2)
+        self.assertAlmostEqual(res1["items"][0]["quantity"], 16.31, places=2)
+        self.assertAlmostEqual(res1["items"][0]["unit_price"], 45.99, places=2)
+
+        sample_future_year_and_misread_star = """
+        Nİ yü
+        KOÇLAR PETROL ÜRÜNLERİ SANAYI VE
+        03-12-2096 15:15
+        16,310 LI X 45,99
+        OTO LPG O 4750,00
+        TOPKDV *125,08 |
+        TOPLAM */50,00
+        K.KARTI/B.KARTI *750,00 |
+        """
+        res2 = parse_receipt_or_statement_text(sample_future_year_and_misread_star, default_date="2026-12-06")
+        self.assertEqual(res2["date"], "2026-12-06")
+        self.assertEqual(res2["merchant"], "Koçlar Petrol")
+        self.assertEqual(res2["item_count"], 1)
+        self.assertAlmostEqual(res2["items"][0]["total_price"], 750.0, places=2)
+
+    def test_credit_card_line_with_turkish_capital_i_is_ignored(self):
+        sample = """
+        TARİH: 16.11.2026
+        GOFRET %01 *70,00
+        KREDİ KARTI Şİ *70,00
+        """
+        res = parse_receipt_or_statement_text(sample)
+        self.assertEqual(res["item_count"], 1)
+        self.assertAlmostEqual(res["total_amount"], 70.0, places=2)
+
+    def test_bulk_receipt_accepts_manual_item_without_date_or_merchant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            with patch.object(storage, "DATA_FILE", tmp_dir / "defterdar.json"), patch.object(
+                storage, "BACKUPS_DIR", tmp_dir / "backups"
+            ), patch.object(storage, "CLOSINGS_DIR", tmp_dir / "closings"):
+                payload = defterdar_app.BulkReceiptCreate(
+                    date="2026-12-06",
+                    merchant="Örnek Akaryakıt",
+                    payment_method="Kredi Kartı",
+                    items=[
+                        defterdar_app.BulkReceiptItemCreate(
+                            item_name="Cam Suyu",
+                            category="",
+                            quantity=1,
+                            unit_price=120.0,
+                            total_price=120.0,
+                            expense_scope="sahsi",
+                        )
+                    ],
+                )
+                out = defterdar_app.add_bulk_receipt(payload, user_id="user_1")
+                self.assertEqual(out["status"], "ok")
+                self.assertEqual(out["items_added"], 1)
+                ledger = storage.load_ledger()
+                self.assertEqual(len(ledger["expenses"]), 1)
+                self.assertEqual(ledger["expenses"][0]["date"], "2026-12-06")
+                self.assertEqual(ledger["expenses"][0]["merchant"], "Örnek Akaryakıt")
+                self.assertEqual(ledger["expenses"][0]["category"], "Diğer")
+
+    def test_a101_tax_suffix_cleanup_and_credit_card_footer_stop(self):
+        sample = """
+        A101 YENİ MAGAZACILIK A.Ş
+        TARİH 06.12.2026
+        5 X 13,00
+        EKMEK *01 *65,00
+        KETÇAPTAT25OGÇOKÇA *01 *32,50
+        KREDİ KARTI *97,50
+        """
+        res = parse_receipt_or_statement_text(sample)
+        self.assertEqual(res["merchant"], "A101")
+        self.assertEqual(res["item_count"], 2)
+        self.assertAlmostEqual(res["total_amount"], 97.5, places=2)
+        self.assertAlmostEqual(res["declared_total"], 97.5, places=2)
+        self.assertEqual([i["item_name"] for i in res["items"]], ["EKMEK", "KETÇAPTAT25OGÇOKÇA"])
+
+    def test_bim_footer_stops_before_kdv_table_and_payment_noise(self):
+        sample1 = """
+        BİRLEŞİK MAĞAZALAR A.Ş.
+        20.11.2026 19:36
+        SEKER BADEMDRAJE #1. *9,00
+        TKOL SURPYUNRT #1, *47,50
+        SAKIZ SLUFALIN *44,00
+        TOPLA KÖY 9.63
+        ödenecek KDV Dahil Tutar "249.50
+        ir "240.00
+        """
+        res1 = parse_receipt_or_statement_text(sample1)
+        names1 = [i["item_name"] for i in res1["items"]]
+        self.assertNotIn("TOPLA KÖY", names1)
+        self.assertNotIn("ir", names1)
+        self.assertAlmostEqual(res1["declared_total"], 249.5, places=2)
+
+        sample2 = """
+        BİRLEŞİK HABAZALAR A.Ş.
+        06.11.2026
+        RL 9KG DOST Kİ, x199.00
+        NANE a 100 #1, *149.00
+        SÜT 11 D0S eh, *41.90
+        Ödenecek KOV Dahil Tutar “611,90
+        ir “611,50
+        KDV MATRAR KDV TUTAR KDV DAHIL
+        tl, 604, 46 6,04 o “610.90
+        2) 08) "0,17 1.00
+        """
+        res2 = parse_receipt_or_statement_text(sample2)
+        self.assertEqual(res2["merchant"], "BİM")
+        self.assertEqual(res2["item_count"], 3)
+        self.assertAlmostEqual(res2["declared_total"], 611.9, places=2)
+        names2 = [i["item_name"] for i in res2["items"]]
+        self.assertFalse(any("ir" == n or "604" in n for n in names2))
+
+    def test_koclar_petrol_broken_item_falls_back_to_card_total(self):
+        sample = """
+        KOÇLAR PATROL ÜRÜNLERİ SANAYİ VE
+        03-12-2026 15:13
+        16,310 LI X 415,99
+        | OTO I.PG “20 */00,00
+        TOPKDV x125,08
+        TOPLAM */50,00
+        K.KARTI7/B. KARTI *750,00
+        """
+        res = parse_receipt_or_statement_text(sample)
+        self.assertEqual(res["merchant"], "Koçlar Petrol")
+        self.assertEqual(res["item_count"], 1)
+        self.assertAlmostEqual(res["total_amount"], 750.0, places=2)
+        self.assertAlmostEqual(res["declared_total"], 750.0, places=2)
+
+    def test_a101_guillemet_bag_price_parsed(self):
+        sample = """
+        FaturaRdres https://fatura,.al01.com.tr
+        TARİH 22.11.2026
+        ALIŞVERİŞ POŞETİ 420 «1,00
+        COLGATE *01 *93,00
+        KREDİ KARTI *94,00
+        """
+        res = parse_receipt_or_statement_text(sample)
+        self.assertEqual(res["merchant"], "A101")
+        self.assertEqual(res["bag_count"], 1)
+        self.assertEqual(res["item_count"], 2)
+        self.assertAlmostEqual(res["total_amount"], 94.0, places=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

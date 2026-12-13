@@ -1,0 +1,486 @@
+package com.example.defterdar.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.defterdar.BuildConfig
+import com.example.defterdar.data.DefterdarApi
+import com.example.defterdar.data.LedgerCache
+import com.example.defterdar.data.LedgerSnapshot
+import com.example.defterdar.data.OfflineOutbox
+import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.update.AppReleaseInfo
+import com.example.defterdar.update.NotificationHelper
+import com.example.defterdar.update.UpdateManager
+import com.example.defterdar.update.UpdatePhase
+import com.example.defterdar.update.UpdaterStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DefterdarUiState(
+    val isCheckingAuth: Boolean = true,
+    val isUnlocked: Boolean = false,
+    val privacyMode: Boolean = false,
+    val privacyInitialized: Boolean = false,
+    val activeTab: Int = 0, // 0=Bakiye, 1=Fişler, 2=+Ekle, 3=Faturalar, 4=Borçlar, 5=Ayarlar
+    val selectedCycleStart: String? = null,
+    val initialExpenseScopeFilter: String = "",
+    val initialEntryMode: Int = 0,
+    val snapshot: LedgerSnapshot = LedgerSnapshot(),
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val errorMessage: String? = null,
+    val isOfflinePreview: Boolean = false,
+    val offlineCachedAtMs: Long = 0L,
+    val pendingOutboxCount: Int = 0,
+    val updateStatus: UpdaterStatus = UpdaterStatus()
+) {
+    val availableUpdate: AppReleaseInfo?
+        get() = updateStatus.release?.takeIf { UpdateManager.isUpdateAvailable(it) }
+
+    val isCheckingUpdate: Boolean
+        get() = updateStatus.phase == UpdatePhase.CHECKING
+}
+
+class DefterdarViewModel : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DefterdarUiState())
+    val uiState: StateFlow<DefterdarUiState> = _uiState.asStateFlow()
+
+    private var backgroundTimestampMs: Long = 0L
+    private var appContext: Context? = null
+    private var updateDownloadJob: Job? = null
+
+    fun initCacheContext(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+            refreshOutboxCount()
+        }
+    }
+
+    fun refreshOutboxCount() {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            val cnt = OfflineOutbox.count(ctx)
+            _uiState.update { it.copy(pendingOutboxCount = cnt) }
+        }
+    }
+
+    fun flushOutboxNow(onMessage: (String) -> Unit) {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            val (sent, remaining) = OfflineOutbox.flush(ctx)
+            _uiState.update { it.copy(pendingOutboxCount = remaining) }
+            if (sent > 0) {
+                onMessage("$sent çevrimdışı harcama sunucuya aktarıldı.")
+                refreshLedger()
+            } else if (remaining > 0) {
+                onMessage("Sunucuya ulaşılamadı; $remaining kayıt kuyrukta bekliyor.")
+            }
+        }
+    }
+
+    fun checkInitialAuth() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingAuth = true) }
+            val res = DefterdarApi.fetchAuthStatus()
+            res.onSuccess { status ->
+                val canEnter = !status.lockEnabled || status.authenticated
+                _uiState.update {
+                    it.copy(
+                        isCheckingAuth = false,
+                        isUnlocked = canEnter,
+                        privacyMode = if (!it.privacyInitialized) status.privacyModeDefault else it.privacyMode,
+                        privacyInitialized = true
+                    )
+                }
+                if (canEnter) {
+                    refreshLedger()
+                    checkForUpdates(force = false)
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isCheckingAuth = false, isUnlocked = false) }
+            }
+        }
+    }
+
+    fun onUnlockSuccess() {
+        _uiState.update { it.copy(isUnlocked = true, errorMessage = null) }
+        refreshLedger()
+        checkForUpdates(force = false)
+    }
+
+    fun checkForUpdates(
+        force: Boolean = false,
+        onFound: (() -> Unit)? = null,
+        onMessage: ((String) -> Unit)? = null
+    ) {
+        val currentPhase = _uiState.value.updateStatus.phase
+        if (currentPhase == UpdatePhase.DOWNLOADING || currentPhase == UpdatePhase.VERIFYING) {
+            onFound?.invoke()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    updateStatus = st.updateStatus.copy(
+                        phase = UpdatePhase.CHECKING,
+                        message = ""
+                    )
+                )
+            }
+            val res = UpdateManager.fetchLatestRelease(DefterdarApi.baseUrl, force = force)
+            val nowMs = System.currentTimeMillis()
+            res.onSuccess { info ->
+                val hasNew = UpdateManager.isUpdateAvailable(info)
+                if (hasNew) {
+                    val cachedApk = appContext?.let { UpdateManager.getCachedVerifiedApk(it, info) }
+                    _uiState.update { st ->
+                        st.copy(
+                            updateStatus = UpdaterStatus(
+                                phase = if (cachedApk != null) UpdatePhase.READY_TO_INSTALL else UpdatePhase.AVAILABLE,
+                                release = info,
+                                progress = if (cachedApk != null) 1f else 0f,
+                                downloadedBytes = cachedApk?.length() ?: 0L,
+                                totalBytes = info.apkSize.takeIf { it > 0L } ?: (cachedApk?.length() ?: 0L),
+                                apkFile = cachedApk,
+                                message = if (cachedApk != null) "APK indirildi ve kuruluma hazır." else "",
+                                lastCheckedAtMs = nowMs
+                            )
+                        )
+                    }
+                    onFound?.invoke()
+                    onMessage?.invoke("Yeni sürüm bulundu: v${info.versionName}")
+                } else {
+                    val msg = "Defterdar güncel (v${BuildConfig.VERSION_NAME})."
+                    _uiState.update { st ->
+                        st.copy(
+                            updateStatus = UpdaterStatus(
+                                phase = UpdatePhase.UP_TO_DATE,
+                                release = null,
+                                message = msg,
+                                lastCheckedAtMs = nowMs
+                            )
+                        )
+                    }
+                    onMessage?.invoke(msg)
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Güncelleme kontrolü başarısız."
+                _uiState.update { st ->
+                    st.copy(
+                        updateStatus = st.updateStatus.copy(
+                            phase = UpdatePhase.ERROR,
+                            message = msg,
+                            lastCheckedAtMs = nowMs
+                        )
+                    )
+                }
+                onMessage?.invoke(msg)
+            }
+        }
+    }
+
+    fun startOrInstallUpdate(context: Context, onFeedback: (String) -> Unit) {
+        val st = _uiState.value.updateStatus
+        val rel = st.release
+        if (rel == null || !UpdateManager.isUpdateAvailable(rel)) {
+            checkForUpdates(force = true, onMessage = onFeedback)
+            return
+        }
+        if (st.phase == UpdatePhase.DOWNLOADING || st.phase == UpdatePhase.VERIFYING) {
+            return
+        }
+
+        if (!UpdateManager.canRequestPackageInstalls(context)) {
+            val msg = "Kurulum için önce Defterdar'a 'Bilinmeyen uygulamaları yükle' iznini açın."
+            _uiState.update { cur ->
+                cur.copy(
+                    updateStatus = cur.updateStatus.copy(
+                        phase = UpdatePhase.NEEDS_INSTALL_PERMISSION,
+                        message = msg
+                    )
+                )
+            }
+            onFeedback(msg)
+            UpdateManager.openInstallPermissionSettings(context)
+            return
+        }
+
+        val readyFile = st.apkFile?.takeIf { it.isFile }
+            ?: UpdateManager.getCachedVerifiedApk(context, rel)
+        if (readyFile != null) {
+            _uiState.update { cur ->
+                cur.copy(
+                    updateStatus = cur.updateStatus.copy(
+                        phase = UpdatePhase.READY_TO_INSTALL,
+                        apkFile = readyFile,
+                        progress = 1f,
+                        message = "APK doğrulandı ve kuruluma hazır."
+                    )
+                )
+            }
+            UpdateManager.launchApkInstaller(context, readyFile).onFailure { err ->
+                val errMsg = err.message ?: "Kurulum başlatılamadı."
+                _uiState.update { cur ->
+                    cur.copy(updateStatus = cur.updateStatus.copy(phase = UpdatePhase.ERROR, message = errMsg))
+                }
+                onFeedback(errMsg)
+            }
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update { cur ->
+                cur.copy(
+                    updateStatus = cur.updateStatus.copy(
+                        phase = UpdatePhase.DOWNLOADING,
+                        progress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = rel.apkSize,
+                        apkFile = null,
+                        message = ""
+                    )
+                )
+            }
+            val res = UpdateManager.downloadApk(
+                context = context,
+                baseUrl = DefterdarApi.baseUrl,
+                release = rel,
+                onProgress = { p, dl, tot ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateStatus = cur.updateStatus.copy(
+                                phase = UpdatePhase.DOWNLOADING,
+                                progress = p,
+                                downloadedBytes = dl,
+                                totalBytes = tot
+                            )
+                        )
+                    }
+                },
+                onVerifying = {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateStatus = cur.updateStatus.copy(
+                                phase = UpdatePhase.VERIFYING,
+                                progress = 1f,
+                                message = "APK bütünlüğü ve imza doğrulanıyor..."
+                            )
+                        )
+                    }
+                }
+            )
+
+            res.onSuccess { file ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        updateStatus = cur.updateStatus.copy(
+                            phase = UpdatePhase.READY_TO_INSTALL,
+                            progress = 1f,
+                            downloadedBytes = file.length(),
+                            totalBytes = file.length(),
+                            apkFile = file,
+                            message = "APK doğrulandı ve kuruluma hazır."
+                        )
+                    )
+                }
+                if (UpdateManager.canRequestPackageInstalls(context)) {
+                    UpdateManager.launchApkInstaller(context, file).onFailure { err ->
+                        val errMsg = err.message ?: "Kurulum başlatılamadı."
+                        _uiState.update { cur ->
+                            cur.copy(updateStatus = cur.updateStatus.copy(phase = UpdatePhase.ERROR, message = errMsg))
+                        }
+                        onFeedback(errMsg)
+                    }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                val errMsg = err.message ?: "APK indirilemedi."
+                _uiState.update { cur ->
+                    cur.copy(
+                        updateStatus = cur.updateStatus.copy(
+                            phase = UpdatePhase.ERROR,
+                            progress = 0f,
+                            downloadedBytes = 0L,
+                            apkFile = null,
+                            message = errMsg
+                        )
+                    )
+                }
+                onFeedback(errMsg)
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update { cur ->
+            val rel = cur.updateStatus.release
+            val hasRel = rel != null && UpdateManager.isUpdateAvailable(rel)
+            cur.copy(
+                updateStatus = cur.updateStatus.copy(
+                    phase = if (hasRel) UpdatePhase.AVAILABLE else UpdatePhase.IDLE,
+                    progress = 0f,
+                    downloadedBytes = 0L,
+                    apkFile = null,
+                    message = ""
+                )
+            )
+        }
+    }
+
+    fun onResumeCheckInstallPermission(context: Context, onFeedback: (String) -> Unit) {
+        if (_uiState.value.updateStatus.phase == UpdatePhase.NEEDS_INSTALL_PERMISSION &&
+            UpdateManager.canRequestPackageInstalls(context)
+        ) {
+            startOrInstallUpdate(context, onFeedback)
+        }
+    }
+
+    fun lockNow() {
+        viewModelScope.launch {
+            DefterdarApi.logout()
+            _uiState.update { it.copy(isUnlocked = false) }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        backgroundTimestampMs = System.currentTimeMillis()
+    }
+
+    fun onAppForegrounded() {
+        val state = _uiState.value
+        if (!state.isUnlocked || !state.snapshot.settings.lockEnabled || backgroundTimestampMs == 0L) return
+        val elapsedMs = System.currentTimeMillis() - backgroundTimestampMs
+        val timeoutMs = state.snapshot.settings.autoLockMinutes.coerceIn(1, 60) * 60_000L
+        if (elapsedMs >= timeoutMs) {
+            backgroundTimestampMs = 0L
+            lockNow()
+        }
+    }
+
+    fun togglePrivacy() {
+        val nextPrivacy = !_uiState.value.privacyMode
+        _uiState.update { it.copy(privacyMode = nextPrivacy) }
+        val ctx = appContext
+        val snap = _uiState.value.snapshot
+        if (ctx != null) {
+            com.example.defterdar.widget.DefterdarWidgetProvider.saveAndRefresh(
+                context = ctx,
+                balance = snap.walletBalance,
+                currency = snap.settings.currency,
+                cycleLabel = snap.cycleLabel,
+                privacyMode = nextPrivacy
+            )
+        }
+    }
+
+    fun selectTab(tabIndex: Int) {
+        _uiState.update { it.copy(activeTab = tabIndex) }
+    }
+
+    fun openExpensesWithScope(scope: String) {
+        _uiState.update { it.copy(activeTab = 1, initialExpenseScopeFilter = scope) }
+    }
+
+    fun openEntryWithMode(mode: Int) {
+        _uiState.update { it.copy(activeTab = 2, initialEntryMode = mode) }
+    }
+
+    fun selectCycle(cycleStart: String?) {
+        _uiState.update { it.copy(selectedCycleStart = cycleStart) }
+        refreshLedger(cycleStart = cycleStart)
+    }
+
+    fun refreshLedger(isPullRefresh: Boolean = false, cycleStart: String? = _uiState.value.selectedCycleStart) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = !isPullRefresh && it.snapshot.expenses.isEmpty(),
+                    isRefreshing = isPullRefresh,
+                    errorMessage = null
+                )
+            }
+            val ctxBefore = appContext
+            if (ctxBefore != null && _uiState.value.pendingOutboxCount > 0) {
+                val (_, rem) = OfflineOutbox.flush(ctxBefore)
+                _uiState.update { it.copy(pendingOutboxCount = rem) }
+            }
+            val res = DefterdarApi.fetchLedger(cycleStart)
+            res.onSuccess { snap ->
+                val raw = DefterdarApi.lastRawLedgerJson
+                val ctx = appContext
+                if (cycleStart.isNullOrBlank() && ctx != null && !raw.isNullOrBlank()) {
+                    LedgerCache.save(ctx, raw)
+                }
+                if (ctx != null && snap.showMorningClosingBanner && snap.previousClosing != null) {
+                    val prev = snap.previousClosing
+                    val cur = snap.settings.currency
+                    NotificationHelper.maybeShowCycleClosingNotification(
+                        context = ctx,
+                        cycleLabel = prev.cycleLabel,
+                        totalText = formatMoney(prev.cycleTotal, false, cur),
+                        ortakHalfText = formatMoney(prev.cycleOrtak / 2.0, false, cur)
+                    )
+                }
+                var effectivePrivacy = _uiState.value.privacyMode
+                _uiState.update { st ->
+                    effectivePrivacy = if (!st.privacyInitialized) snap.settings.privacyModeDefault else st.privacyMode
+                    st.copy(
+                        snapshot = snap,
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = null,
+                        isOfflinePreview = false,
+                        privacyMode = effectivePrivacy,
+                        privacyInitialized = true
+                    )
+                }
+                if (cycleStart.isNullOrBlank() && ctx != null) {
+                    com.example.defterdar.widget.DefterdarWidgetProvider.saveAndRefresh(
+                        context = ctx,
+                        balance = snap.walletBalance,
+                        currency = snap.settings.currency,
+                        cycleLabel = snap.cycleLabel,
+                        privacyMode = effectivePrivacy
+                    )
+                }
+            }.onFailure { err ->
+                if (err.message == "LOCKED") {
+                    _uiState.update { it.copy(isUnlocked = false, isLoading = false, isRefreshing = false) }
+                } else {
+                    val cached = appContext?.let { LedgerCache.load(it) }
+                    if (cached != null) {
+                        _uiState.update { st ->
+                            st.copy(
+                                snapshot = if (st.snapshot.expenses.isEmpty()) cached.snapshot else st.snapshot,
+                                isLoading = false,
+                                isRefreshing = false,
+                                isOfflinePreview = true,
+                                offlineCachedAtMs = cached.savedAtMs,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isOfflinePreview = false,
+                                errorMessage = err.message ?: "Veriler alınamadı"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

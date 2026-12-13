@@ -1,0 +1,147 @@
+package com.example.defterdar.ui.theme
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+@Immutable
+data class DefterdarPalette(
+    val canvasBg: Color,
+    val surfaceCard: Color,
+    val surfaceSubtle: Color,
+    val surfaceElevated: Color,
+    val borderHairline: Color,
+    val borderStrong: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val inkMuted: Color,
+    val brandNavy: Color,
+    val brandNavyDark: Color,
+    val brandNavySoft: Color,
+    val brandNavyBorder: Color,
+    val emerald: Color,
+    val emeraldDark: Color,
+    val emeraldSoft: Color,
+    val emeraldBorder: Color,
+    val gold: Color,
+    val goldDark: Color,
+    val goldSoft: Color,
+    val goldBorder: Color,
+    val coral: Color,
+    val coralDark: Color,
+    val coralSoft: Color,
+    val coralBorder: Color,
+    val indigo: Color,
+    val indigoDark: Color,
+    val indigoSoft: Color,
+    val indigoBorder: Color
+)
+
+val LightDefterdarPalette = DefterdarPalette(
+    canvasBg = Color(0xFFF6F8FB),
+    surfaceCard = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFF1F5F9),
+    surfaceElevated = Color(0xFFFFFFFF),
+    borderHairline = Color(0xFFE2E8F0),
+    borderStrong = Color(0xFFCBD5E1),
+    inkPrimary = Color(0xFF0F172A),
+    inkSecondary = Color(0xFF475569),
+    inkMuted = Color(0xFF94A3B8),
+    brandNavy = Color(0xFF1E3A8A),
+    brandNavyDark = Color(0xFF0F172A),
+    brandNavySoft = Color(0xFFEFF6FF),
+    brandNavyBorder = Color(0xFFBFDBFE),
+    emerald = Color(0xFF059669),
+    emeraldDark = Color(0xFF047857),
+    emeraldSoft = Color(0xFFECFDF5),
+    emeraldBorder = Color(0xFFA7F3D0),
+    gold = Color(0xFFD97706),
+    goldDark = Color(0xFFB45309),
+    goldSoft = Color(0xFFFFFBEB),
+    goldBorder = Color(0xFFFDE68A),
+    coral = Color(0xFFDC2626),
+    coralDark = Color(0xFFB91C1C),
+    coralSoft = Color(0xFFFEF2F2),
+    coralBorder = Color(0xFFFECACA),
+    indigo = Color(0xFF4F46E5),
+    indigoDark = Color(0xFF3730A3),
+    indigoSoft = Color(0xFFEEF2FF),
+    indigoBorder = Color(0xFFC7D2FE)
+)
+
+val DarkDefterdarPalette = DefterdarPalette(
+    canvasBg = Color(0xFF0B1220),
+    surfaceCard = Color(0xFF131D33),
+    surfaceSubtle = Color(0xFF1C2944),
+    surfaceElevated = Color(0xFF18243D),
+    borderHairline = Color(0xFF253554),
+    borderStrong = Color(0xFF364B73),
+    inkPrimary = Color(0xFFF1F5F9),
+    inkSecondary = Color(0xFF94A3B8),
+    inkMuted = Color(0xFF64748B),
+    brandNavy = Color(0xFF60A5FA),
+    brandNavyDark = Color(0xFF1E3A8A),
+    brandNavySoft = Color(0xFF172544),
+    brandNavyBorder = Color(0xFF2B467C),
+    emerald = Color(0xFF10B981),
+    emeraldDark = Color(0xFF34D399),
+    emeraldSoft = Color(0xFF0D2B24),
+    emeraldBorder = Color(0xFF155E4B),
+    gold = Color(0xFFF59E0B),
+    goldDark = Color(0xFFFBBF24),
+    goldSoft = Color(0xFF2D2310),
+    goldBorder = Color(0xFF664C16),
+    coral = Color(0xFFEF4444),
+    coralDark = Color(0xFFF87171),
+    coralSoft = Color(0xFF31161C),
+    coralBorder = Color(0xFF742A34),
+    indigo = Color(0xFF818CF8),
+    indigoDark = Color(0xFFA5B4FC),
+    indigoSoft = Color(0xFF1D1F42),
+    indigoBorder = Color(0xFF3A3F7A)
+)
+
+val LocalDefterdarPalette = staticCompositionLocalOf { LightDefterdarPalette }
+
+/**
+ * Defterdar — Modern Fintech Aydınlık & Koyu tema uyumlu renk token'ları.
+ */
+object DefterdarColors {
+    val CanvasBg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.canvasBg
+    val SurfaceCard: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.surfaceCard
+    val SurfaceSubtle: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.surfaceSubtle
+    val SurfaceElevated: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.surfaceElevated
+    val BorderHairline: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.borderHairline
+    val BorderStrong: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.borderStrong
+
+    val InkPrimary: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkPrimary
+    val InkSecondary: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkSecondary
+    val InkMuted: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkMuted
+
+    val BrandNavy: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavy
+    val BrandNavyDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavyDark
+    val BrandNavySoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavySoft
+    val BrandNavyBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavyBorder
+
+    val Emerald: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emerald
+    val EmeraldDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldDark
+    val EmeraldSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldSoft
+    val EmeraldBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldBorder
+
+    val Gold: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.gold
+    val GoldDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.goldDark
+    val GoldSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.goldSoft
+    val GoldBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.goldBorder
+
+    val Coral: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coral
+    val CoralDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralDark
+    val CoralSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralSoft
+    val CoralBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralBorder
+
+    val Indigo: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigo
+    val IndigoDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoDark
+    val IndigoSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoSoft
+    val IndigoBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoBorder
+}

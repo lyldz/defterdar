@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ Themed Icon: Bildirim A ile uyumlu ayraçlı kalın "D" monogramı -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M32,27h22c15.5,0 26,10.8 26,27S69.5,81 54,81H32V27zM42,38v27l5.5,-4.5L53,65V38H42zM56,38v32c8.2,-0.5 13.5,-6.5 13.5,-16S64.2,38.5 56,38z" />
+</vector>

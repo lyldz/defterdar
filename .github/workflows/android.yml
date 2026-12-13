@@ -1,0 +1,102 @@
+name: Build Defterdar Android APK
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Python settings, update, OCR & goals/rates tests
+        run: |
+          pip install -r requirements.txt
+          python -m unittest -v test_settings.py test_updates.py test_ocr.py test_goals_and_rates.py test_category_edit.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore from GitHub Secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.DEFTERDAR_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/defterdar-release.jks"
+            echo "DEFTERDAR_KEYSTORE_PATH=${RUNNER_TEMP}/defterdar-release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::İmza sırrı yok: yalnız debug APK derlenecek, Release yayınlanmayacak."
+          fi
+
+      - name: Run Android unit tests and build signed Release APK
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: android
+        env:
+          DEFTERDAR_KEYSTORE_PASS: ${{ secrets.DEFTERDAR_KEYSTORE_PASS }}
+          DEFTERDAR_KEY_ALIAS: ${{ secrets.DEFTERDAR_KEY_ALIAS }}
+          DEFTERDAR_KEY_PASS: ${{ secrets.DEFTERDAR_KEY_PASS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease
+
+      - name: Run Android unit tests and build debug APK (no signing secret)
+        if: steps.signing.outputs.signed != 'true'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Clean temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/defterdar-release.jks"
+
+      - name: Prepare APK artifact
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="v101.18"; fi
+          if [ "$SIGNED" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "defterdar-${TAG}-debug.apk"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: defterdar-apk
+          path: defterdar-*.apk
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Defterdar ${{ github.ref_name }} — Üst Başlık & Sürüm Etiketi"
+          body: |
+            Defterdar ${{ github.ref_name }} Güncellemesi:
+            - **Yeni Üst Başlık:** Ana üst barda logo, **Defterdar** adı ve yüklü sürüm etiketi gösterilir; dönem seçici hemen altındadır.
+          files: defterdar-*.apk
+          make_latest: true
