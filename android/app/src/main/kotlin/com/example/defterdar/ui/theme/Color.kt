@@ -25,6 +25,7 @@ data class DefterdarPalette(
     val emeraldDark: Color,
     val emeraldSoft: Color,
     val emeraldBorder: Color,
+    // Geriye dönük uyumluluk alanları: yeni tasarım dilinde altın ve mor kaldırıldı, lacivert vurguya eşlenir.
     val gold: Color,
     val goldDark: Color,
     val goldSoft: Color,
@@ -57,18 +58,18 @@ val LightDefterdarPalette = DefterdarPalette(
     emeraldDark = Color(0xFF047857),
     emeraldSoft = Color(0xFFECFDF5),
     emeraldBorder = Color(0xFFA7F3D0),
-    gold = Color(0xFFD97706),
-    goldDark = Color(0xFFB45309),
-    goldSoft = Color(0xFFFFFBEB),
-    goldBorder = Color(0xFFFDE68A),
+    gold = Color(0xFF1E3A8A),
+    goldDark = Color(0xFF1E3A8A),
+    goldSoft = Color(0xFFEFF6FF),
+    goldBorder = Color(0xFFBFDBFE),
     coral = Color(0xFFDC2626),
     coralDark = Color(0xFFB91C1C),
     coralSoft = Color(0xFFFEF2F2),
     coralBorder = Color(0xFFFECACA),
-    indigo = Color(0xFF4F46E5),
-    indigoDark = Color(0xFF3730A3),
-    indigoSoft = Color(0xFFEEF2FF),
-    indigoBorder = Color(0xFFC7D2FE)
+    indigo = Color(0xFF1E3A8A),
+    indigoDark = Color(0xFF1E3A8A),
+    indigoSoft = Color(0xFFEFF6FF),
+    indigoBorder = Color(0xFFBFDBFE)
 )
 
 val DarkDefterdarPalette = DefterdarPalette(
@@ -89,24 +90,30 @@ val DarkDefterdarPalette = DefterdarPalette(
     emeraldDark = Color(0xFF34D399),
     emeraldSoft = Color(0xFF0D2B24),
     emeraldBorder = Color(0xFF155E4B),
-    gold = Color(0xFFF59E0B),
-    goldDark = Color(0xFFFBBF24),
-    goldSoft = Color(0xFF2D2310),
-    goldBorder = Color(0xFF664C16),
+    gold = Color(0xFF60A5FA),
+    goldDark = Color(0xFF93C5FD),
+    goldSoft = Color(0xFF172544),
+    goldBorder = Color(0xFF2B467C),
     coral = Color(0xFFEF4444),
     coralDark = Color(0xFFF87171),
     coralSoft = Color(0xFF31161C),
     coralBorder = Color(0xFF742A34),
-    indigo = Color(0xFF818CF8),
-    indigoDark = Color(0xFFA5B4FC),
-    indigoSoft = Color(0xFF1D1F42),
-    indigoBorder = Color(0xFF3A3F7A)
+    indigo = Color(0xFF60A5FA),
+    indigoDark = Color(0xFF93C5FD),
+    indigoSoft = Color(0xFF172544),
+    indigoBorder = Color(0xFF2B467C)
 )
 
 val LocalDefterdarPalette = staticCompositionLocalOf { LightDefterdarPalette }
 
 /**
- * Defterdar — Modern Fintech Aydınlık & Koyu tema uyumlu renk token'ları.
+ * Defterdar — Aydınlık ve Koyu tema uyumlu renk token'ları.
+ *
+ * Yeni tasarım dili:
+ * - Zemin ve lacivert vurgu korunur.
+ * - Gider yazısı nötr ([Expense]), gelir yeşil ([Income]), gecikme ve uyarı kırmızı ([Danger]).
+ * - Altın ve mor kullanımı kaldırılmıştır; eski [Gold] ve [Indigo] adları mevcut ekranları
+ *   kırmamak için lacivert vurguya yönlendirilir.
  */
 object DefterdarColors {
     val CanvasBg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.canvasBg
@@ -115,11 +122,34 @@ object DefterdarColors {
     val SurfaceElevated: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.surfaceElevated
     val BorderHairline: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.borderHairline
     val BorderStrong: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.borderStrong
+    val Divider: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.borderHairline
 
     val InkPrimary: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkPrimary
     val InkSecondary: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkSecondary
     val InkMuted: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkMuted
 
+    // Anlamsal (semantic) renk token'ları
+    val Accent: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavy
+    val AccentDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavyDark
+    val AccentSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavySoft
+    val AccentBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavyBorder
+
+    /** Gider tutarı yazısı — nötr. */
+    val Expense: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.inkPrimary
+
+    /** Gelir tutarı — yeşil. */
+    val Income: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emerald
+    val IncomeDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldDark
+    val IncomeSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldSoft
+    val IncomeBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.emeraldBorder
+
+    /** Gecikme, uyarı ve hata — kırmızı. */
+    val Danger: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coral
+    val DangerDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralDark
+    val DangerSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralSoft
+    val DangerBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.coralBorder
+
+    // Mevcut ekranlarla geriye dönük uyumlu token adları
     val BrandNavy: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavy
     val BrandNavyDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavyDark
     val BrandNavySoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.brandNavySoft
