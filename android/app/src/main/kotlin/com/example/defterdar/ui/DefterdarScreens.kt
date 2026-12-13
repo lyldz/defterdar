@@ -43,17 +43,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.ui.components.DefterdarLoadingSkeleton
+import com.example.defterdar.ui.screens.AnalysisSection
 import com.example.defterdar.ui.screens.BillsScreen
 import com.example.defterdar.ui.screens.DebtsScreen
-import com.example.defterdar.ui.screens.EntryScreen
 import com.example.defterdar.ui.screens.ExpensesScreen
 import com.example.defterdar.ui.screens.OverviewScreen
+import com.example.defterdar.ui.screens.PlanningSection
+import com.example.defterdar.ui.screens.ReportsSection
 import com.example.defterdar.ui.screens.SettingsScreen
+import com.example.defterdar.ui.screens.add.AddPanelSheet
+import com.example.defterdar.ui.screens.add.AddSheetDraft
 import com.example.defterdar.ui.shell.CyclePickerSheet
 import com.example.defterdar.ui.shell.DefterdarBottomBar
 import com.example.defterdar.ui.shell.DefterdarTopBar
+import com.example.defterdar.ui.shell.MoreHost
 import com.example.defterdar.ui.shell.PaymentsHost
 import com.example.defterdar.ui.shell.StatusBanner
+import com.example.defterdar.ui.shell.TransactionsHost
 import com.example.defterdar.ui.shell.UpdateSheet
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
@@ -82,8 +88,15 @@ fun DefterdarApp(
     val ui by vm.uiState.collectAsStateWithLifecycle()
     val reducedMotion = LocalReducedMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val addDraft = remember { AddSheetDraft() }
     var showCycleSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ui.entryModeVersion) {
+        if (ui.entryModeVersion > 0) {
+            addDraft.applyEntryMode(ui.initialEntryMode)
+        }
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -199,7 +212,7 @@ fun DefterdarApp(
                 activeTab = ui.activeTab,
                 isAddSheetOpen = ui.isAddSheetOpen,
                 onSelectTab = { vm.selectTab(it) },
-                onAddClick = { vm.openEntryWithMode(0) }
+                onAddClick = { vm.openAddSheet() }
             )
         }
     ) { padding ->
@@ -236,91 +249,60 @@ fun DefterdarApp(
                                 isRefreshing = ui.isRefreshing,
                                 onRefresh = { vm.refreshLedger(isPullRefresh = true) },
                                 onOpenExpensesWithScope = { vm.openExpensesWithScope(it) },
-                                onGoTab = { legacyIndex ->
-                                    when (legacyIndex) {
-                                        0 -> vm.selectTab(DefterdarTab.OVERVIEW)
-                                        1 -> vm.selectTab(DefterdarTab.TRANSACTIONS)
-                                        2 -> vm.openEntryWithMode(0)
-                                        3 -> vm.selectPaymentsSubTab(0)
-                                        4 -> vm.selectPaymentsSubTab(1)
-                                        5 -> vm.selectTab(DefterdarTab.MORE)
-                                    }
-                                },
-                                onApplyRecurring = { id, amount, date ->
-                                    val ok = DefterdarApi.applyRecurring(id, amount, date)
-                                    if (ok) { showFeedback("Tekrarlayan işlem eklendi."); vm.refreshLedger() }
-                                    ok
-                                },
-                                onDeleteRecurring = { id ->
-                                    val ok = DefterdarApi.deleteRecurring(id)
-                                    showFeedback(if (ok) "Tekrarlayan işlem silindi." else "Silinemedi.")
-                                    if (ok) vm.refreshLedger()
-                                    ok
-                                },
-                                onSaveBudgets = { b ->
-                                    val ok = DefterdarApi.updateBudgets(b)
-                                    if (ok) { showFeedback("Bütçe limitleri kaydedildi."); vm.refreshLedger() }
-                                    ok
-                                },
-                                onCreateGoal = { title, target, current, targetDate ->
-                                    val ok = DefterdarApi.createGoal(title, target, current, targetDate)
-                                    showFeedback(if (ok) "Hedef oluşturuldu." else "Hedef oluşturulamadı.")
-                                    if (ok) vm.refreshLedger()
-                                    ok
-                                },
-                                onAddGoalProgress = { goalId, addAmt ->
-                                    val ok = DefterdarApi.addGoalProgress(goalId, addAmt)
-                                    showFeedback(if (ok) "Birikim eklendi." else "Birikim eklenemedi.")
-                                    if (ok) vm.refreshLedger()
-                                    ok
-                                },
-                                onDeleteGoal = { goalId ->
-                                    val ok = DefterdarApi.deleteGoal(goalId)
-                                    showFeedback(if (ok) "Hedef silindi." else "Hedef silinemedi.")
-                                    if (ok) vm.refreshLedger()
-                                    ok
-                                },
-                                availableUpdate = ui.availableUpdate,
-                                onOpenUpdate = { showUpdateSheet = true }
+                                onOpenAnalysis = { vm.selectTransactionsSubTab(1) },
+                                onOpenBills = { vm.selectPaymentsSubTab(0) },
+                                onOpenDebts = { vm.selectPaymentsSubTab(1) }
                             )
 
-                            DefterdarTab.TRANSACTIONS -> ExpensesScreen(
-                                snapshot = ui.snapshot,
-                                privacyMode = ui.privacyMode,
-                                initialScopeFilter = ui.initialExpenseScopeFilter,
-                                isRefreshing = ui.isRefreshing,
-                                onRefresh = { vm.refreshLedger(isPullRefresh = true) },
-                                onToggleScope = { id ->
-                                    scope.launch {
-                                        if (DefterdarApi.toggleExpenseScope(id)) {
-                                            showFeedback("Ortak / Şahsi kapsamı güncellendi.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Bu kalem kilitli veya değiştirilemedi.")
-                                        }
-                                    }
+                            DefterdarTab.TRANSACTIONS -> TransactionsHost(
+                                selectedSubTab = ui.transactionsSubTab,
+                                onSelectSubTab = { vm.selectTransactionsSubTab(it) },
+                                expensesContent = {
+                                    ExpensesScreen(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode,
+                                        initialScopeFilter = ui.initialExpenseScopeFilter,
+                                        isRefreshing = ui.isRefreshing,
+                                        onRefresh = { vm.refreshLedger(isPullRefresh = true) },
+                                        onToggleScope = { id ->
+                                            scope.launch {
+                                                if (DefterdarApi.toggleExpenseScope(id)) {
+                                                    showFeedback("Ortak / Şahsi kapsamı güncellendi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Bu kalem kilitli veya değiştirilemedi.")
+                                                }
+                                            }
+                                        },
+                                        onUpdateExpense = { id, date, merchant, name, cat, qty, total, expScope, payment ->
+                                            val ok = DefterdarApi.updateExpense(id, date, merchant, name, cat, qty, total, expScope, payment)
+                                            if (ok) {
+                                                showFeedback("Harcama güncellendi.")
+                                                vm.refreshLedger()
+                                            } else {
+                                                showFeedback("Harcama güncellenemedi.")
+                                            }
+                                            ok
+                                        },
+                                        onDelete = { id ->
+                                            scope.launch {
+                                                if (DefterdarApi.deleteExpense(id)) {
+                                                    showFeedback("Harcama silindi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Harcama silinemedi.")
+                                                }
+                                            }
+                                        },
+                                        onGoEntry = { vm.openEntryWithMode(1) }
+                                    )
                                 },
-                                onUpdateExpense = { id, date, merchant, name, cat, qty, total, expScope, payment ->
-                                    val ok = DefterdarApi.updateExpense(id, date, merchant, name, cat, qty, total, expScope, payment)
-                                    if (ok) {
-                                        showFeedback("Harcama güncellendi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Harcama güncellenemedi.")
-                                    }
-                                    ok
-                                },
-                                onDelete = { id ->
-                                    scope.launch {
-                                        if (DefterdarApi.deleteExpense(id)) {
-                                            showFeedback("Harcama silindi.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Harcama silinemedi.")
-                                        }
-                                    }
-                                },
-                                onGoEntry = { vm.openEntryWithMode(1) }
+                                analysisContent = {
+                                    AnalysisSection(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode
+                                    )
+                                }
                             )
 
                             DefterdarTab.PAYMENTS -> PaymentsHost(
@@ -431,88 +413,137 @@ fun DefterdarApp(
                                 }
                             )
 
-                            DefterdarTab.MORE -> SettingsScreen(
-                                initial = ui.snapshot.settings,
-                                onSave = { updated ->
-                                    scope.launch {
-                                        if (DefterdarApi.updateSettings(updated)) {
-                                            showFeedback("Ayarlar kaydedildi.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Ayarlar kaydedilemedi.")
+                            DefterdarTab.MORE -> MoreHost(
+                                selectedSubTab = ui.moreSubTab,
+                                onSelectSubTab = { vm.selectMoreSubTab(it) },
+                                planningContent = {
+                                    PlanningSection(
+                                        snapshot = ui.snapshot,
+                                        privacyMode = ui.privacyMode,
+                                        onCreateGoal = { title, target, current, targetDate ->
+                                            val ok = DefterdarApi.createGoal(title, target, current, targetDate)
+                                            showFeedback(if (ok) "Hedef oluşturuldu." else "Hedef oluşturulamadı.")
+                                            if (ok) vm.refreshLedger()
+                                            ok
+                                        },
+                                        onAddGoalProgress = { goalId, addAmt ->
+                                            val ok = DefterdarApi.addGoalProgress(goalId, addAmt)
+                                            showFeedback(if (ok) "Birikim eklendi." else "Birikim eklenemedi.")
+                                            if (ok) vm.refreshLedger()
+                                            ok
+                                        },
+                                        onDeleteGoal = { goalId ->
+                                            val ok = DefterdarApi.deleteGoal(goalId)
+                                            showFeedback(if (ok) "Hedef silindi." else "Hedef silinemedi.")
+                                            if (ok) vm.refreshLedger()
+                                            ok
+                                        },
+                                        onSaveBudgets = { b ->
+                                            val ok = DefterdarApi.updateBudgets(b)
+                                            if (ok) { showFeedback("Bütçe limitleri kaydedildi."); vm.refreshLedger() }
+                                            ok
+                                        },
+                                        onApplyRecurring = { id, amount, date ->
+                                            val ok = DefterdarApi.applyRecurring(id, amount, date)
+                                            if (ok) { showFeedback("Tekrarlayan işlem eklendi."); vm.refreshLedger() }
+                                            ok
+                                        },
+                                        onDeleteRecurring = { id ->
+                                            val ok = DefterdarApi.deleteRecurring(id)
+                                            showFeedback(if (ok) "Tekrarlayan işlem silindi." else "Silinemedi.")
+                                            if (ok) vm.refreshLedger()
+                                            ok
                                         }
-                                    }
-                                },
-                                onAddCategory = { grp, name ->
-                                    scope.launch {
-                                        if (DefterdarApi.addCategory(grp, name)) {
-                                            showFeedback("\"$name\" kategorisi eklendi.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Kategori eklenemedi.")
-                                        }
-                                    }
-                                },
-                                onSyncGitHub = {
-                                    scope.launch {
-                                        val res = DefterdarApi.syncGitHub()
-                                        res.onSuccess { showFeedback(it) }
-                                            .onFailure { showFeedback(it.message ?: "GitHub yedeği başarısız.") }
-                                    }
-                                },
-                                onReset = {
-                                    scope.launch {
-                                        if (DefterdarApi.resetSettings()) {
-                                            showFeedback("Ayarlar varsayılanlara sıfırlandı.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Sıfırlama başarısız.")
-                                        }
-                                    }
-                                },
-                                onExport = {
-                                    scope.launch {
-                                        val res = DefterdarApi.exportSettingsJson()
-                                        res.onSuccess { jsonText ->
-                                            val share = Intent(Intent.ACTION_SEND).apply {
-                                                type = "application/json"
-                                                putExtra(Intent.EXTRA_SUBJECT, "defterdar-ayarlar.json")
-                                                putExtra(Intent.EXTRA_TEXT, jsonText)
-                                            }
-                                            context.startActivity(Intent.createChooser(share, "Ayarları Dışa Aktar"))
-                                        }.onFailure { err ->
-                                            Toast.makeText(context, err.message ?: "Hata", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                },
-                                onImport = { rawJson ->
-                                    scope.launch {
-                                        if (DefterdarApi.importSettingsJson(rawJson)) {
-                                            showFeedback("Ayarlar içe aktarıldı.")
-                                            vm.refreshLedger()
-                                        } else {
-                                            showFeedback("Geçersiz JSON dosyası.")
-                                        }
-                                    }
-                                },
-                                availableUpdate = ui.availableUpdate,
-                                isCheckingUpdate = ui.isCheckingUpdate,
-                                updateStatus = ui.updateStatus,
-                                onCheckUpdate = {
-                                    vm.checkForUpdates(
-                                        force = true,
-                                        onFound = { showUpdateSheet = true },
-                                        onMessage = { msg -> showFeedback(msg) }
                                     )
                                 },
-                                onOpenUpdate = { showUpdateSheet = true },
-                                onStartOrInstallUpdate = { vm.startOrInstallUpdate(context) { showFeedback(it) } },
-                                onCancelUpdate = { vm.cancelUpdateDownload() },
-                                snapshot = ui.snapshot,
-                                onRefreshLedger = { vm.refreshLedger() },
-                                onFeedback = { showFeedback(it) },
-                                themeMode = themeMode,
-                                onThemeModeChange = onThemeModeChange
+                                reportsContent = {
+                                    ReportsSection(snapshot = ui.snapshot)
+                                },
+                                settingsContent = {
+                                    SettingsScreen(
+                                        initial = ui.snapshot.settings,
+                                        onSave = { updated ->
+                                            scope.launch {
+                                                if (DefterdarApi.updateSettings(updated)) {
+                                                    showFeedback("Ayarlar kaydedildi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Ayarlar kaydedilemedi.")
+                                                }
+                                            }
+                                        },
+                                        onAddCategory = { grp, name ->
+                                            scope.launch {
+                                                if (DefterdarApi.addCategory(grp, name)) {
+                                                    showFeedback("\"$name\" kategorisi eklendi.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Kategori eklenemedi.")
+                                                }
+                                            }
+                                        },
+                                        onSyncGitHub = {
+                                            scope.launch {
+                                                val res = DefterdarApi.syncGitHub()
+                                                res.onSuccess { showFeedback(it) }
+                                                    .onFailure { showFeedback(it.message ?: "GitHub yedeği başarısız.") }
+                                            }
+                                        },
+                                        onReset = {
+                                            scope.launch {
+                                                if (DefterdarApi.resetSettings()) {
+                                                    showFeedback("Ayarlar varsayılanlara sıfırlandı.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Sıfırlama başarısız.")
+                                                }
+                                            }
+                                        },
+                                        onExport = {
+                                            scope.launch {
+                                                val res = DefterdarApi.exportSettingsJson()
+                                                res.onSuccess { jsonText ->
+                                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "application/json"
+                                                        putExtra(Intent.EXTRA_SUBJECT, "defterdar-ayarlar.json")
+                                                        putExtra(Intent.EXTRA_TEXT, jsonText)
+                                                    }
+                                                    context.startActivity(Intent.createChooser(share, "Ayarları Dışa Aktar"))
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Hata", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onImport = { rawJson ->
+                                            scope.launch {
+                                                if (DefterdarApi.importSettingsJson(rawJson)) {
+                                                    showFeedback("Ayarlar içe aktarıldı.")
+                                                    vm.refreshLedger()
+                                                } else {
+                                                    showFeedback("Geçersiz JSON dosyası.")
+                                                }
+                                            }
+                                        },
+                                        availableUpdate = ui.availableUpdate,
+                                        isCheckingUpdate = ui.isCheckingUpdate,
+                                        updateStatus = ui.updateStatus,
+                                        onCheckUpdate = {
+                                            vm.checkForUpdates(
+                                                force = true,
+                                                onFound = { showUpdateSheet = true },
+                                                onMessage = { msg -> showFeedback(msg) }
+                                            )
+                                        },
+                                        onOpenUpdate = { showUpdateSheet = true },
+                                        onStartOrInstallUpdate = { vm.startOrInstallUpdate(context) { showFeedback(it) } },
+                                        onCancelUpdate = { vm.cancelUpdateDownload() },
+                                        snapshot = ui.snapshot,
+                                        onRefreshLedger = { vm.refreshLedger() },
+                                        onFeedback = { showFeedback(it) },
+                                        themeMode = themeMode,
+                                        onThemeModeChange = onThemeModeChange
+                                    )
+                                }
                             )
                         }
                     }
@@ -523,24 +554,24 @@ fun DefterdarApp(
         }
     }
 
-    // + Hızlı Ekleme Paneli (mevcut EntryScreen'i P3'e kadar barındırır)
+    // + Hızlı Ekleme Paneli (taslak addDraft içinde saklanır; yanlışlıkla aşağı çekilince kaybolmaz)
     if (ui.isAddSheetOpen) {
         val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { vm.closeAddSheet() },
             sheetState = addSheetState,
-            containerColor = DefterdarColors.CanvasBg,
+            containerColor = DefterdarColors.SurfaceCard,
             shape = DefterdarCorners.TopSheetShape
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.92f)
+                    .fillMaxHeight(0.90f)
                     .imePadding()
             ) {
-                EntryScreen(
+                AddPanelSheet(
                     snapshot = ui.snapshot,
-                    initialMode = ui.initialEntryMode,
+                    draft = addDraft,
                     onSaved = { msg ->
                         vm.closeAddSheet()
                         showFeedback(msg)
