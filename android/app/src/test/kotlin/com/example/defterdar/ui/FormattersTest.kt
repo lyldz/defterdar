@@ -56,7 +56,21 @@ class FormattersTest {
         assertEquals("2026-12-03", sanitizeReceiptDate("2026-12-03", fallback = "2026-12-06"))
         assertEquals("2026-12-06", sanitizeReceiptDate("0096-17-03", fallback = "2026-12-06"))
         assertEquals("2026-12-06", sanitizeReceiptDate("2096-12-03", fallback = "2026-12-06"))
+        assertEquals("2026-12-06", sanitizeReceiptDate("2036-12-02", fallback = "2026-12-06"))
+        assertEquals("2026-12-06", sanitizeReceiptDate("2027-01-15", fallback = "2026-12-06"))
+        assertEquals("2026-12-06", sanitizeReceiptDate("2026-12-25", fallback = "2026-12-06"))
         assertEquals("2026-12-06", sanitizeReceiptDate("", fallback = "2026-12-06"))
+    }
+
+    @Test
+    fun isReasonableReceiptDate_rejectsFutureAndTooOldDates() {
+        assertTrue(isReasonableReceiptDate("2026-12-03", refDateIso = "2026-12-13"))
+        assertTrue(isReasonableReceiptDate("2026-12-13", refDateIso = "2026-12-13"))
+        assertTrue(isReasonableReceiptDate("2026-12-14", refDateIso = "2026-12-13"))
+        assertFalse(isReasonableReceiptDate("2026-12-15", refDateIso = "2026-12-13"))
+        assertFalse(isReasonableReceiptDate("2027-01-01", refDateIso = "2026-12-13"))
+        assertFalse(isReasonableReceiptDate("2036-12-02", refDateIso = "2026-12-13"))
+        assertFalse(isReasonableReceiptDate("2019-05-01", refDateIso = "2026-12-13"))
     }
 
     @Test

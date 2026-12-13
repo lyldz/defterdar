@@ -260,7 +260,10 @@ data class ParsedReceiptResult(
     val items: List<JSONObject>,
     val totalAmount: Double,
     val declaredTotal: Double = 0.0,
-    val imageFilename: String = ""
+    val imageFilename: String = "",
+    val dateUncertain: Boolean = false,
+    val merchantUncertain: Boolean = false,
+    val warnings: List<String> = emptyList()
 )
 
 sealed class ExpenseAddResult {
@@ -1116,6 +1119,12 @@ object DefterdarApi {
             val obj = JSONObject(text)
             val itemsArr = obj.optJSONArray("items") ?: JSONArray()
             val list = (0 until itemsArr.length()).map { itemsArr.getJSONObject(it) }
+            val warningsArr = obj.optJSONArray("warnings")
+            val warningsList = if (warningsArr != null) {
+                (0 until warningsArr.length()).mapNotNull { idx ->
+                    warningsArr.optString(idx, "").trim().takeIf { it.isNotEmpty() }
+                }
+            } else emptyList()
             Result.success(
                 ParsedReceiptResult(
                     date = obj.optString("date", ""),
@@ -1123,7 +1132,10 @@ object DefterdarApi {
                     items = list,
                     totalAmount = obj.optDouble("total_amount", 0.0),
                     declaredTotal = obj.optDouble("declared_total", 0.0),
-                    imageFilename = obj.optString("image_filename", "")
+                    imageFilename = obj.optString("image_filename", ""),
+                    dateUncertain = obj.optBoolean("date_uncertain", false),
+                    merchantUncertain = obj.optBoolean("merchant_uncertain", false),
+                    warnings = warningsList
                 )
             )
         } catch (e: Exception) {

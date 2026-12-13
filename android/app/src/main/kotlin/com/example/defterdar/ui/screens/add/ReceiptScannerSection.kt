@@ -51,6 +51,7 @@ import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isReasonableReceiptDate
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.sanitizeReceiptDate
 import com.example.defterdar.ui.theme.DefterdarColors
@@ -231,6 +232,31 @@ fun ReceiptScannerSection(
         if (draft.parsedResult != null && draft.parsedItems.isNotEmpty()) {
             HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
 
+            val pr = draft.parsedResult
+            val ocrWarnings = buildList {
+                if (pr != null) addAll(pr.warnings)
+                val rawDate = pr?.date?.trim().orEmpty()
+                if (rawDate.isNotEmpty() && !isReasonableReceiptDate(rawDate, todayIso()) && none { it.contains("tarih", ignoreCase = true) }) {
+                    add("Fişten okunan tarih ($rawDate) geçersiz göründü; bugünün tarihi seçildi, lütfen kontrol edin.")
+                }
+            }
+            if (ocrWarnings.isNotEmpty()) {
+                Surface(
+                    shape = DefterdarCorners.CardShape,
+                    color = DefterdarColors.DangerSoft,
+                    border = BorderStroke(DefterdarSurface.DividerThickness, DefterdarColors.DangerBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = ocrWarnings.joinToString("\n"),
+                        style = DefterdarType.Caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DefterdarColors.DangerDark,
+                        modifier = Modifier.padding(DefterdarSpacing.Md)
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = draft.parsedMerchant,
                 onValueChange = { draft.parsedMerchant = it; draft.parseError = "" },
@@ -376,6 +402,10 @@ fun ReceiptScannerSection(
                     val cleanDate = draft.parsedDate.trim().ifBlank { todayIso() }
                     if (!isValidIsoDate(cleanDate)) {
                         draft.parseError = "Geçerli bir tarih seçin (YYYY-AA-GG)."
+                        return@Button
+                    }
+                    if (!isReasonableReceiptDate(cleanDate, todayIso())) {
+                        draft.parseError = "Gelecekteki veya mantıksız bir fiş tarihi kaydedilemez; lütfen tarihi düzeltin."
                         return@Button
                     }
                     saveScope.launch {
