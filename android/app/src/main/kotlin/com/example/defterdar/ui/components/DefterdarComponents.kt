@@ -24,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.defterdar.R
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.motion.SheetSpringEnter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -286,7 +287,8 @@ fun EditRecordSheet(
         containerColor = DefterdarColors.SurfaceCard,
         shape = DefterdarCorners.TopSheetShape
     ) {
-        Column(
+        SheetSpringEnter {
+            Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -341,6 +343,7 @@ fun EditRecordSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
                 modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
             ) { Text(if (saving) "Kaydediliyor..." else "Değişiklikleri Kaydet", fontWeight = FontWeight.Bold) }
+        }
         }
     }
 }

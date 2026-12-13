@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.ui.components.DefterdarLoadingSkeleton
+import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.screens.AnalysisSection
 import com.example.defterdar.ui.screens.BillsScreen
 import com.example.defterdar.ui.screens.DebtsScreen
@@ -603,7 +604,7 @@ fun DefterdarApp(
             containerColor = DefterdarColors.SurfaceCard,
             shape = DefterdarCorners.TopSheetShape
         ) {
-            Box(
+            SheetSpringEnter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.90f)
