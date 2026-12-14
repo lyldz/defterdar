@@ -114,6 +114,38 @@ def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str
     return round(amount * rate, 2)
 
 
+def _is_user_2_enabled(users: List[Dict[str, Any]]) -> bool:
+    """Return True only when user_2 exists in settings.users and is explicitly enabled."""
+    for u in users or []:
+        if isinstance(u, dict) and u.get("id") == "user_2":
+            return bool(u.get("enabled", False))
+    return False
+
+
+def _resolve_settlement_direction(settlement: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """
+    Resolve (from_user, to_user) for a settlement record without mutating stored data.
+    - Explicit valid opposite pair ("user_1", "user_2") or ("user_2", "user_1"): used as-is.
+    - One side missing/blank and the other is "user_1" or "user_2": infer the opposite user.
+    - Both sides missing/blank (legacy records without direction fields): default to ("user_2", "user_1").
+    - Same user (self-transfer) or unrecognized user IDs: return None (ignored).
+    """
+    raw_from = settlement.get("from_user")
+    raw_to = settlement.get("to_user")
+    from_user = raw_from.strip() if isinstance(raw_from, str) else ""
+    to_user = raw_to.strip() if isinstance(raw_to, str) else ""
+
+    if not from_user and not to_user:
+        return ("user_2", "user_1")
+    if from_user in ("user_1", "user_2") and not to_user:
+        return (from_user, "user_2" if from_user == "user_1" else "user_1")
+    if not from_user and to_user in ("user_1", "user_2"):
+        return ("user_2" if to_user == "user_1" else "user_1", to_user)
+    if from_user in ("user_1", "user_2") and to_user in ("user_1", "user_2") and from_user != to_user:
+        return (from_user, to_user)
+    return None
+
+
 def _compute_cycle_stats(
     expenses: List[Dict[str, Any]],
     incomes: List[Dict[str, Any]],
@@ -166,23 +198,65 @@ def _compute_cycle_stats(
     cycle_deductions = sum(float(d.get("amount", 0)) for d in bank_deductions if cycle_start <= d.get("date", "") <= cycle_end)
 
     # Settlement between User 1 & User 2 for this cycle
-    u1_paid = round(user_ortak_paid.get("user_1", 0.0), 2)
-    u2_paid = round(user_ortak_paid.get("user_2", 0.0), 2)
-    total_shared = round(u1_paid + u2_paid, 2)
-    per_share = round(total_shared / 2.0, 2)
-
-    settled_amount = sum(
-        float(s.get("amount", 0))
-        for s in settlements
-        if s.get("cycle_start") == cycle_start
-    )
-    diff = round(u1_paid - per_share - settled_amount, 2)
-    if abs(diff) < 0.01:
-        settlement_text = "Ortak hesap denk (Mahsuplaşma yok)"
-    elif diff > 0:
-        settlement_text = f"2. Kullanıcı → 1. Kullanıcıya {diff:,.2f} ₺ ödemeli"
+    user_2_enabled = _is_user_2_enabled(users)
+    if not user_2_enabled:
+        settlement_payload = {
+            "enabled": False,
+            "user_1_paid": 0.0,
+            "user_2_paid": 0.0,
+            "total_shared": 0.0,
+            "per_person_share": 0.0,
+            "settled_amount": 0.0,
+            "user_2_to_user_1_settled": 0.0,
+            "user_1_to_user_2_settled": 0.0,
+            "net_balance": 0.0,
+            "summary_text": "2. kullanıcı kapalı (Ortak paylaşım devre dışı)",
+        }
     else:
-        settlement_text = f"1. Kullanıcı → 2. Kullanıcıya {abs(diff):,.2f} ₺ ödemeli"
+        u1_paid = round(user_ortak_paid.get("user_1", 0.0), 2)
+        u2_paid = round(user_ortak_paid.get("user_2", 0.0), 2)
+        total_shared = round(u1_paid + u2_paid, 2)
+        per_share = round(total_shared / 2.0, 2)
+
+        settled_u2_to_u1 = 0.0
+        settled_u1_to_u2 = 0.0
+        for s in settlements:
+            if not isinstance(s, dict) or s.get("cycle_start") != cycle_start:
+                continue
+            amt = float(s.get("amount", 0) or 0)
+            if amt == 0:
+                continue
+            direction = _resolve_settlement_direction(s)
+            if direction == ("user_2", "user_1"):
+                settled_u2_to_u1 += amt
+            elif direction == ("user_1", "user_2"):
+                settled_u1_to_u2 += amt
+
+        settled_u2_to_u1 = round(settled_u2_to_u1, 2)
+        settled_u1_to_u2 = round(settled_u1_to_u2, 2)
+        # Positive settled_amount = net flow user_2 -> user_1; negative = net flow user_1 -> user_2.
+        net_settled = round(settled_u2_to_u1 - settled_u1_to_u2, 2)
+        diff = round((u1_paid - per_share) - net_settled, 2)
+        if abs(diff) < 0.01:
+            diff = 0.0
+            settlement_text = "Ortak hesap denk (Mahsuplaşma yok)"
+        elif diff > 0:
+            settlement_text = f"2. Kullanıcı → 1. Kullanıcıya {diff:,.2f} ₺ ödemeli"
+        else:
+            settlement_text = f"1. Kullanıcı → 2. Kullanıcıya {abs(diff):,.2f} ₺ ödemeli"
+
+        settlement_payload = {
+            "enabled": True,
+            "user_1_paid": u1_paid,
+            "user_2_paid": u2_paid,
+            "total_shared": total_shared,
+            "per_person_share": per_share,
+            "settled_amount": net_settled,
+            "user_2_to_user_1_settled": settled_u2_to_u1,
+            "user_1_to_user_2_settled": settled_u1_to_u2,
+            "net_balance": diff,
+            "summary_text": settlement_text,
+        }
 
     return {
         "cycle_start": cycle_start,
@@ -198,15 +272,7 @@ def _compute_cycle_stats(
         "cycle_fatura_total": round(cycle_fatura, 2),
         "tas_ocagi_cycle_total": round(cycle_tas_ocagi, 2),
         "tas_ocagi_done_this_cycle": cycle_tas_ocagi > 0,
-        "settlement": {
-            "user_1_paid": u1_paid,
-            "user_2_paid": u2_paid,
-            "total_shared": total_shared,
-            "per_person_share": per_share,
-            "settled_amount": round(settled_amount, 2),
-            "net_balance": diff,
-            "summary_text": settlement_text,
-        },
+        "settlement": settlement_payload,
     }
 
 
