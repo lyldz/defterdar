@@ -339,7 +339,9 @@ fun OverviewScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     CategoryBadge(
-                                        category = item.category.ifBlank { item.itemName },
+                                        category = item.category,
+                                        title = item.itemName,
+                                        merchant = item.merchant.ifBlank { item.merchantTag },
                                         size = 36.dp
                                     )
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

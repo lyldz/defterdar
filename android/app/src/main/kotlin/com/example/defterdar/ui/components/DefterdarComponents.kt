@@ -23,6 +23,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.defterdar.R
+import com.example.defterdar.ui.BadgeTone
+import com.example.defterdar.ui.TransactionIconKind
+import com.example.defterdar.ui.TransactionIconResolver
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import kotlinx.coroutines.launch
@@ -349,39 +352,59 @@ fun EditRecordSheet(
 }
 
 /**
- * Kategori adına göre anlamsal pastel dairesel rozet + ince çizgili (Outlined 2dp) vektör ikon.
+ * İşlemin kategori, başlık ve satıcı bilgisine göre tek merkezden ([TransactionIconResolver])
+ * seçilen yumuşak pastel dairesel rozet + ince çizgili (Outlined 2dp) vektör ikon.
  */
 @Composable
 fun CategoryBadge(
     category: String,
+    title: String = "",
+    merchant: String = "",
+    isIncome: Boolean = false,
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    val tr = Locale.forLanguageTag("tr-TR")
-    val low = category.trim().lowercase(tr)
-    val (bg, fg, iconRes) = when {
-        low.contains("market") || low.contains("gıda") || low.contains("manav") || low.contains("fırın") || low.contains("kasap") ->
-            Triple(DefterdarColors.IncomeSoft, DefterdarColors.IncomeDark, R.drawable.ic_cat_market)
-        low.contains("elektrik") || low.contains("su ") || low == "su" || low.contains("doğalgaz") || low.contains("internet") || low.contains("fatura") || low.contains("vodafone") ->
-            Triple(DefterdarColors.AccentSoft, DefterdarColors.Accent, R.drawable.ic_cat_bill)
-        low.contains("aidat") || low.contains("kira") || low.contains("ev ") ->
-            Triple(DefterdarColors.AccentSoft, DefterdarColors.Accent, R.drawable.ic_cat_home)
-        low.contains("sağlık") || low.contains("eczane") || low.contains("hastane") ->
-            Triple(DefterdarColors.DangerSoft, DefterdarColors.DangerDark, R.drawable.ic_cat_health)
-        low.contains("ulaşım") || low.contains("yakıt") || low.contains("akaryakıt") || low.contains("otobüs") || low.contains("taksi") ->
-            Triple(DefterdarColors.AccentSoft, DefterdarColors.Accent, R.drawable.ic_cat_transport)
-        low.contains("yemek") || low.contains("kafe") || low.contains("kahve") || low.contains("taş ocağı") || low.contains("restoran") ->
-            Triple(DefterdarColors.SurfaceSubtle, DefterdarColors.InkSecondary, R.drawable.ic_cat_food)
-        low.contains("kart") ->
-            Triple(DefterdarColors.AccentSoft, DefterdarColors.Accent, R.drawable.ic_cat_card)
-        low.contains("altın") || low.contains("döviz") || low.contains("borç") ->
-            Triple(DefterdarColors.AccentSoft, DefterdarColors.Accent, R.drawable.ic_cat_gold)
-        low.contains("maaş") || low.contains("gelir") ->
-            Triple(DefterdarColors.IncomeSoft, DefterdarColors.IncomeDark, R.drawable.ic_cat_income)
-        low.contains("giyim") || low.contains("alışveriş") || low.contains("elektronik") ->
-            Triple(DefterdarColors.SurfaceSubtle, DefterdarColors.InkSecondary, R.drawable.ic_cat_shopping)
-        else ->
-            Triple(DefterdarColors.SurfaceSubtle, DefterdarColors.InkSecondary, R.drawable.ic_cat_tag)
+    val kind = remember(category, title, merchant, isIncome) {
+        TransactionIconResolver.resolve(
+            category = category,
+            title = title,
+            merchant = merchant,
+            isIncome = isIncome
+        )
+    }
+    val (bg, fg) = when (kind.tone) {
+        BadgeTone.EMERALD -> DefterdarColors.IncomeSoft to DefterdarColors.IncomeDark
+        BadgeTone.AMBER -> DefterdarColors.BadgeAmberSoft to DefterdarColors.BadgeAmberFg
+        BadgeTone.ORANGE -> DefterdarColors.BadgeOrangeSoft to DefterdarColors.BadgeOrangeFg
+        BadgeTone.SKY -> DefterdarColors.BadgeSkySoft to DefterdarColors.BadgeSkyFg
+        BadgeTone.ACCENT -> DefterdarColors.AccentSoft to DefterdarColors.Accent
+        BadgeTone.DANGER -> DefterdarColors.DangerSoft to DefterdarColors.DangerDark
+        BadgeTone.VIOLET -> DefterdarColors.BadgeVioletSoft to DefterdarColors.BadgeVioletFg
+        BadgeTone.NEUTRAL -> DefterdarColors.SurfaceSubtle to DefterdarColors.InkSecondary
+    }
+    val iconRes = when (kind) {
+        TransactionIconKind.BAKERY -> R.drawable.ic_cat_bakery
+        TransactionIconKind.CAFE -> R.drawable.ic_cat_cafe
+        TransactionIconKind.FOOD -> R.drawable.ic_cat_food
+        TransactionIconKind.MARKET -> R.drawable.ic_cat_market
+        TransactionIconKind.PHARMACY -> R.drawable.ic_cat_pharmacy
+        TransactionIconKind.HEALTH -> R.drawable.ic_cat_health
+        TransactionIconKind.GAS -> R.drawable.ic_cat_gas
+        TransactionIconKind.ELECTRICITY -> R.drawable.ic_cat_bill
+        TransactionIconKind.WATER -> R.drawable.ic_cat_water
+        TransactionIconKind.INTERNET -> R.drawable.ic_cat_internet
+        TransactionIconKind.FUEL -> R.drawable.ic_cat_fuel
+        TransactionIconKind.TRANSPORT -> R.drawable.ic_cat_transport
+        TransactionIconKind.CLOTHING -> R.drawable.ic_cat_clothing
+        TransactionIconKind.HOME_GOODS -> R.drawable.ic_cat_home_goods
+        TransactionIconKind.HOME -> R.drawable.ic_cat_home
+        TransactionIconKind.SUBSCRIPTION -> R.drawable.ic_cat_subscription
+        TransactionIconKind.EDUCATION -> R.drawable.ic_cat_education
+        TransactionIconKind.CARD -> R.drawable.ic_cat_card
+        TransactionIconKind.DEBT_GOLD -> R.drawable.ic_cat_gold
+        TransactionIconKind.INCOME -> R.drawable.ic_cat_income
+        TransactionIconKind.SHOPPING -> R.drawable.ic_cat_shopping
+        TransactionIconKind.DEFAULT -> R.drawable.ic_cat_tag
     }
 
     Box(
@@ -393,7 +416,7 @@ fun CategoryBadge(
     ) {
         Icon(
             painter = painterResource(id = iconRes),
-            contentDescription = category,
+            contentDescription = category.ifBlank { title },
             tint = fg,
             modifier = Modifier.size(size * 0.52f)
         )
