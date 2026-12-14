@@ -1521,6 +1521,14 @@ def delete_aidat(aidat_id: str, user_id: str = Depends(get_current_user_id)):
 @app.post("/api/settlements")
 def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Mahsuplaşma kaydı yetkisi yalnızca 1. Kullanıcıya aittir.")
+    if payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Mahsuplaşma tutarı sıfırdan büyük olmalıdır.")
+    if (
+        payload.from_user not in ("user_1", "user_2")
+        or payload.to_user not in ("user_1", "user_2")
+        or payload.from_user == payload.to_user
+    ):
+        raise HTTPException(status_code=400, detail="Geçersiz mahsuplaşma yönü.")
     with ledger_lock():
         ledger = load_ledger()
         new_s = {
