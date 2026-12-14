@@ -79,7 +79,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.20"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.21"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
@@ -98,7 +98,7 @@ jobs:
         with:
           name: "Defterdar ${{ github.ref_name }}"
           body: |
-            Yeni imza anahtarıyla ilk sürüm. Eski uygulama kaldırılıp bu APK kurulmalıdır.
-            Çevrimdışı kuyruk ve eşzamanlı kayıt düzeltmeleri içerir.
+            Yeni arayüz: alttan 4 sekme ve hızlı ekleme, tek satırlı işlem listesi, türüne göre simgeler. Üstüne kurulur.
+            İkinci kullanıcı yetkileri ve hesaplaşma yönü düzeltmeleri sunucuda etkindir.
           files: defterdar-*.apk
           make_latest: true
