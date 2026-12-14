@@ -38,6 +38,13 @@ import com.example.defterdar.update.UpdatePhase
 import com.example.defterdar.update.UpdaterStatus
 import kotlinx.coroutines.launch
 
+enum class SettingsSection(val title: String) {
+    SECURITY_SERVER("Güvenlik & Sunucu"),
+    ACCOUNTING("Muhasebe & Dönem"),
+    OCR_UI("Fiş OCR & Arayüz"),
+    CATEGORIES_BACKUP("Kategoriler & Yedekleme")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -59,7 +66,8 @@ fun SettingsScreen(
     onRefreshLedger: () -> Unit = {},
     onFeedback: (String) -> Unit = {},
     themeMode: String = "light",
-    onThemeModeChange: (String) -> Unit = {}
+    onThemeModeChange: (String) -> Unit = {},
+    section: SettingsSection? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -119,9 +127,10 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         // 1. GÜVENLİK & SUNUCU
-        item {
-            DefterdarCard {
-                Text("1. Güvenlik & Sunucu Bağlantısı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+        if (section == null || section == SettingsSection.SECURITY_SERVER) {
+            item {
+                DefterdarCard {
+                    Text("Güvenlik & Sunucu Bağlantısı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = serverUrl,
@@ -237,11 +246,13 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // 2. MUHASEBE & DÖNEM KURALLARI
-        item {
-            DefterdarCard {
-                Text("2. Muhasebe & Dönem Kuralları", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+        if (section == null || section == SettingsSection.ACCOUNTING) {
+            item {
+                DefterdarCard {
+                    Text("Muhasebe & Dönem Kuralları", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -329,11 +340,13 @@ fun SettingsScreen(
                 ) { s = s.copy(showMorningClosingBanner = it) }
             }
         }
+        }
 
         // 3. FİŞ OCR & ARAYÜZ
-        item {
-            DefterdarCard {
-                Text("3. Fiş OCR & Arayüz", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+        if (section == null || section == SettingsSection.OCR_UI) {
+            item {
+                DefterdarCard {
+                    Text("Fiş OCR & Arayüz", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
                 CleanToggleRow("Fiş Otomatik Kırpma", "Arka planı temizleyip fiş kağıdına odaklanır", s.ocrAutoCrop) { s = s.copy(ocrAutoCrop = it) }
                 CleanToggleRow("Fiş Otomatik Döndürme", "Yan çekilmiş fiş fotoğraflarını düzeltir", s.ocrAutoRotate) { s = s.copy(ocrAutoRotate = it) }
@@ -361,41 +374,45 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // KAYDET BUTONU
-        item {
-            Button(
-                onClick = {
-                    val validUrl = com.example.defterdar.ui.normalizeServerUrl(serverUrl)
-                    if (validUrl == null) {
-                        Toast.makeText(context, "Sunucu URL http:// veya https:// ile başlamalı.", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    DefterdarApi.baseUrl = validUrl
-                    prefs.edit().putString("server_url", validUrl).apply()
-                    val updated = s.copy(
-                        openingBalance = openingStr.replace(",", ".").toDoubleOrNull() ?: s.openingBalance,
-                        monthlyAidatAmount = (aidatStr.replace(",", ".").toDoubleOrNull() ?: s.monthlyAidatAmount).coerceAtLeast(0.0),
-                        autoLockMinutes = (autoLockStr.toIntOrNull() ?: s.autoLockMinutes).coerceIn(1, 60),
-                        sessionMaxAgeDays = (sessionDaysStr.toIntOrNull() ?: s.sessionMaxAgeDays).coerceIn(1, 30),
-                        cycleStartDay = (cycleDayStr.toIntOrNull() ?: s.cycleStartDay).coerceIn(1, 31),
-                        ocrTargetShortEdge = (ocrEdgeStr.toIntOrNull() ?: s.ocrTargetShortEdge).coerceIn(600, 1600),
-                        toastDurationMs = (toastMsStr.toIntOrNull() ?: s.toastDurationMs).coerceIn(1500, 8000)
-                    )
-                    onSave(updated)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp)
-            ) {
-                Text("Tüm Ayarları Kaydet", fontWeight = FontWeight.Bold)
+        if (section == null || section != SettingsSection.CATEGORIES_BACKUP) {
+            item {
+                Button(
+                    onClick = {
+                        val validUrl = com.example.defterdar.ui.normalizeServerUrl(serverUrl)
+                        if (validUrl == null) {
+                            Toast.makeText(context, "Sunucu URL http:// veya https:// ile başlamalı.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        DefterdarApi.baseUrl = validUrl
+                        prefs.edit().putString("server_url", validUrl).apply()
+                        val updated = s.copy(
+                            openingBalance = openingStr.replace(",", ".").toDoubleOrNull() ?: s.openingBalance,
+                            monthlyAidatAmount = (aidatStr.replace(",", ".").toDoubleOrNull() ?: s.monthlyAidatAmount).coerceAtLeast(0.0),
+                            autoLockMinutes = (autoLockStr.toIntOrNull() ?: s.autoLockMinutes).coerceIn(1, 60),
+                            sessionMaxAgeDays = (sessionDaysStr.toIntOrNull() ?: s.sessionMaxAgeDays).coerceIn(1, 30),
+                            cycleStartDay = (cycleDayStr.toIntOrNull() ?: s.cycleStartDay).coerceIn(1, 31),
+                            ocrTargetShortEdge = (ocrEdgeStr.toIntOrNull() ?: s.ocrTargetShortEdge).coerceIn(600, 1600),
+                            toastDurationMs = (toastMsStr.toIntOrNull() ?: s.toastDurationMs).coerceIn(1500, 8000)
+                        )
+                        onSave(updated)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("Ayarları Kaydet", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
         // 4. KATEGORİ EKLE & YEDEKLEME
-        item {
-            DefterdarCard {
-                Text("4. Yeni Kategori & Yedekleme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+        if (section == null || section == SettingsSection.CATEGORIES_BACKUP) {
+            item {
+                DefterdarCard {
+                    Text("Kategoriler & Yedekleme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = newCategoryGroup == "expenses", onClick = { newCategoryGroup = "expenses" }, label = { Text("Harcama") })
@@ -468,17 +485,19 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showResetDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DefterdarColors.Coral),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DefterdarColors.Danger),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text("Varsayılanlara Sıfırla", fontWeight = FontWeight.Bold)
                 }
             }
         }
+        }
 
         // 5. UYGULAMA & GÜNCELLEMELER
-        item {
+        if (section == null || section == SettingsSection.SECURITY_SERVER) {
+            item {
             val rel = updateStatus.release ?: availableUpdate
             val isBusy = updateStatus.phase == UpdatePhase.DOWNLOADING || updateStatus.phase == UpdatePhase.VERIFYING
             val badgeText = when (updateStatus.phase) {
@@ -493,10 +512,10 @@ fun SettingsScreen(
                 UpdatePhase.IDLE -> if (rel != null) "v${rel.versionName} hazır" else ""
             }
             val badgeColor = when (updateStatus.phase) {
-                UpdatePhase.ERROR -> DefterdarColors.Coral
-                UpdatePhase.NEEDS_INSTALL_PERMISSION -> DefterdarColors.GoldDark
-                UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING -> DefterdarColors.BrandNavy
-                else -> DefterdarColors.EmeraldDark
+                UpdatePhase.ERROR -> DefterdarColors.Danger
+                UpdatePhase.NEEDS_INSTALL_PERMISSION -> DefterdarColors.DangerDark
+                UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING -> DefterdarColors.Accent
+                else -> DefterdarColors.IncomeDark
             }
             DefterdarCard {
                 Row(
@@ -506,7 +525,7 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "5. Uygulama & Güncellemeler",
+                            "Uygulama & Güncellemeler",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             color = DefterdarColors.InkPrimary
@@ -596,15 +615,15 @@ fun SettingsScreen(
                 } else if (updateStatus.phase == UpdatePhase.NEEDS_INSTALL_PERMISSION && updateStatus.message.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = DefterdarColors.GoldSoft,
-                        border = BorderStroke(1.dp, DefterdarColors.GoldBorder),
+                        color = DefterdarColors.DangerSoft,
+                        border = BorderStroke(1.dp, DefterdarColors.DangerBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = updateStatus.message,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = DefterdarColors.GoldDark,
+                            color = DefterdarColors.DangerDark,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -618,14 +637,14 @@ fun SettingsScreen(
                         else -> "v${rel.versionName} İndir ve Kur"
                     }
                     val primaryColor = when (updateStatus.phase) {
-                        UpdatePhase.NEEDS_INSTALL_PERMISSION -> DefterdarColors.Gold
-                        else -> DefterdarColors.Emerald
+                        UpdatePhase.NEEDS_INSTALL_PERMISSION -> DefterdarColors.Danger
+                        else -> DefterdarColors.Income
                     }
                     Button(
                         onClick = onStartOrInstallUpdate,
                         colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Text(primaryText, fontWeight = FontWeight.Bold)
                     }
@@ -642,7 +661,7 @@ fun SettingsScreen(
                     onClick = onCheckUpdate,
                     enabled = !isCheckingUpdate && !isBusy,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text(
                         if (isCheckingUpdate) "Güncellemeler denetleniyor..." else "Güncellemeleri Denetle",
@@ -662,9 +681,10 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("GitHub Releases Sayfasını Aç", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.BrandNavy)
+                    Text("GitHub Releases Sayfasını Aç", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.Accent)
                 }
             }
+        }
         }
     }
 

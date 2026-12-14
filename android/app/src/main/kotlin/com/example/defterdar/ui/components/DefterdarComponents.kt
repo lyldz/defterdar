@@ -23,7 +23,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.defterdar.R
+import com.example.defterdar.ui.BadgeTone
+import com.example.defterdar.ui.TransactionIconKind
+import com.example.defterdar.ui.TransactionIconResolver
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.motion.SheetSpringEnter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,16 +42,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarCorners
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarSurface
+import com.example.defterdar.ui.theme.DefterdarType
+import com.example.defterdar.ui.theme.LocalReducedMotion
 
 /**
- * Standart Defterdar kart yüzeyi: temiz beyaz zemin, ince 1dp kenarlık ve yumuşak köşeler.
+ * Standart Defterdar kart yüzeyi: gölgesiz düz yüzey, 1dp ince kenarlık ve 12dp köşe.
  */
 @Composable
 fun DefterdarCard(
     modifier: Modifier = Modifier,
     containerColor: Color = DefterdarColors.SurfaceCard,
-    borderColor: Color = DefterdarColors.BorderHairline,
-    cornerRadius: Dp = 18.dp,
+    borderColor: Color = DefterdarColors.Divider,
+    cornerRadius: Dp = DefterdarCorners.Small,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -58,20 +67,20 @@ fun DefterdarCard(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = containerColor,
-            border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 1.dp
+            border = BorderStroke(DefterdarSurface.DividerThickness, borderColor),
+            shadowElevation = DefterdarSurface.FlatElevation
         ) {
-            Column(modifier = Modifier.padding(16.dp), content = content)
+            Column(modifier = Modifier.padding(DefterdarSpacing.Lg), content = content)
         }
     } else {
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = containerColor,
-            border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 1.dp
+            border = BorderStroke(DefterdarSurface.DividerThickness, borderColor),
+            shadowElevation = DefterdarSurface.FlatElevation
         ) {
-            Column(modifier = Modifier.padding(16.dp), content = content)
+            Column(modifier = Modifier.padding(DefterdarSpacing.Lg), content = content)
         }
     }
 }
@@ -87,26 +96,28 @@ fun SectionHeader(
     onActionClick: (() -> Unit)? = null
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = DefterdarColors.InkPrimary
+            style = DefterdarType.Title,
+            color = DefterdarColors.InkPrimary,
+            modifier = Modifier.weight(1f)
         )
         if (actionText != null && onActionClick != null) {
             TextButton(
                 onClick = onActionClick,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
             ) {
                 Text(
                     text = actionText,
-                    fontSize = 12.sp,
+                    style = DefterdarType.Body,
                     fontWeight = FontWeight.SemiBold,
-                    color = DefterdarColors.BrandNavy
+                    color = DefterdarColors.Accent
                 )
             }
         }
@@ -274,8 +285,13 @@ fun EditRecordSheet(
     var err by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, containerColor = DefterdarColors.SurfaceCard) {
-        Column(
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = DefterdarColors.SurfaceCard,
+        shape = DefterdarCorners.TopSheetShape
+    ) {
+        SheetSpringEnter {
+            Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -299,7 +315,7 @@ fun EditRecordSheet(
                     )
                 }
             }
-            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Danger, style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold)
             Button(
                 onClick = {
                     val out = mutableMapOf<String, Any>()
@@ -326,48 +342,69 @@ fun EditRecordSheet(
                     }
                 },
                 enabled = !saving,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                shape = DefterdarCorners.CardShape,
+                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
+                modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
             ) { Text(if (saving) "Kaydediliyor..." else "Değişiklikleri Kaydet", fontWeight = FontWeight.Bold) }
+        }
         }
     }
 }
 
 /**
- * Kategori adına göre anlamsal pastel dairesel rozet + ince çizgili (Outlined 2dp) vektör ikon.
+ * İşlemin kategori, başlık ve satıcı bilgisine göre tek merkezden ([TransactionIconResolver])
+ * seçilen yumuşak pastel dairesel rozet + ince çizgili (Outlined 2dp) vektör ikon.
  */
 @Composable
 fun CategoryBadge(
     category: String,
+    title: String = "",
+    merchant: String = "",
+    isIncome: Boolean = false,
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    val tr = Locale.forLanguageTag("tr-TR")
-    val low = category.trim().lowercase(tr)
-    val (bg, fg, iconRes) = when {
-        low.contains("market") || low.contains("gıda") || low.contains("manav") || low.contains("fırın") || low.contains("kasap") ->
-            Triple(DefterdarColors.EmeraldSoft, DefterdarColors.EmeraldDark, R.drawable.ic_cat_market)
-        low.contains("elektrik") || low.contains("su ") || low == "su" || low.contains("doğalgaz") || low.contains("internet") || low.contains("fatura") || low.contains("vodafone") ->
-            Triple(DefterdarColors.GoldSoft, DefterdarColors.GoldDark, R.drawable.ic_cat_bill)
-        low.contains("aidat") || low.contains("kira") || low.contains("ev ") ->
-            Triple(DefterdarColors.BrandNavySoft, DefterdarColors.BrandNavy, R.drawable.ic_cat_home)
-        low.contains("sağlık") || low.contains("eczane") || low.contains("hastane") ->
-            Triple(DefterdarColors.CoralSoft, DefterdarColors.CoralDark, R.drawable.ic_cat_health)
-        low.contains("ulaşım") || low.contains("yakıt") || low.contains("akaryakıt") || low.contains("otobüs") || low.contains("taksi") ->
-            Triple(DefterdarColors.BrandNavySoft, DefterdarColors.BrandNavy, R.drawable.ic_cat_transport)
-        low.contains("yemek") || low.contains("kafe") || low.contains("kahve") || low.contains("taş ocağı") || low.contains("restoran") ->
-            Triple(DefterdarColors.IndigoSoft, DefterdarColors.IndigoDark, R.drawable.ic_cat_food)
-        low.contains("kart") ->
-            Triple(DefterdarColors.GoldSoft, DefterdarColors.GoldDark, R.drawable.ic_cat_card)
-        low.contains("altın") || low.contains("döviz") || low.contains("borç") ->
-            Triple(DefterdarColors.GoldSoft, DefterdarColors.GoldDark, R.drawable.ic_cat_gold)
-        low.contains("maaş") || low.contains("gelir") ->
-            Triple(DefterdarColors.EmeraldSoft, DefterdarColors.EmeraldDark, R.drawable.ic_cat_income)
-        low.contains("giyim") || low.contains("alışveriş") || low.contains("elektronik") ->
-            Triple(DefterdarColors.IndigoSoft, DefterdarColors.IndigoDark, R.drawable.ic_cat_shopping)
-        else ->
-            Triple(DefterdarColors.SurfaceSubtle, DefterdarColors.InkSecondary, R.drawable.ic_cat_tag)
+    val kind = remember(category, title, merchant, isIncome) {
+        TransactionIconResolver.resolve(
+            category = category,
+            title = title,
+            merchant = merchant,
+            isIncome = isIncome
+        )
+    }
+    val (bg, fg) = when (kind.tone) {
+        BadgeTone.EMERALD -> DefterdarColors.IncomeSoft to DefterdarColors.IncomeDark
+        BadgeTone.AMBER -> DefterdarColors.BadgeAmberSoft to DefterdarColors.BadgeAmberFg
+        BadgeTone.ORANGE -> DefterdarColors.BadgeOrangeSoft to DefterdarColors.BadgeOrangeFg
+        BadgeTone.SKY -> DefterdarColors.BadgeSkySoft to DefterdarColors.BadgeSkyFg
+        BadgeTone.ACCENT -> DefterdarColors.AccentSoft to DefterdarColors.Accent
+        BadgeTone.DANGER -> DefterdarColors.DangerSoft to DefterdarColors.DangerDark
+        BadgeTone.VIOLET -> DefterdarColors.BadgeVioletSoft to DefterdarColors.BadgeVioletFg
+        BadgeTone.NEUTRAL -> DefterdarColors.SurfaceSubtle to DefterdarColors.InkSecondary
+    }
+    val iconRes = when (kind) {
+        TransactionIconKind.BAKERY -> R.drawable.ic_cat_bakery
+        TransactionIconKind.CAFE -> R.drawable.ic_cat_cafe
+        TransactionIconKind.FOOD -> R.drawable.ic_cat_food
+        TransactionIconKind.MARKET -> R.drawable.ic_cat_market
+        TransactionIconKind.PHARMACY -> R.drawable.ic_cat_pharmacy
+        TransactionIconKind.HEALTH -> R.drawable.ic_cat_health
+        TransactionIconKind.GAS -> R.drawable.ic_cat_gas
+        TransactionIconKind.ELECTRICITY -> R.drawable.ic_cat_bill
+        TransactionIconKind.WATER -> R.drawable.ic_cat_water
+        TransactionIconKind.INTERNET -> R.drawable.ic_cat_internet
+        TransactionIconKind.FUEL -> R.drawable.ic_cat_fuel
+        TransactionIconKind.TRANSPORT -> R.drawable.ic_cat_transport
+        TransactionIconKind.CLOTHING -> R.drawable.ic_cat_clothing
+        TransactionIconKind.HOME_GOODS -> R.drawable.ic_cat_home_goods
+        TransactionIconKind.HOME -> R.drawable.ic_cat_home
+        TransactionIconKind.SUBSCRIPTION -> R.drawable.ic_cat_subscription
+        TransactionIconKind.EDUCATION -> R.drawable.ic_cat_education
+        TransactionIconKind.CARD -> R.drawable.ic_cat_card
+        TransactionIconKind.DEBT_GOLD -> R.drawable.ic_cat_gold
+        TransactionIconKind.INCOME -> R.drawable.ic_cat_income
+        TransactionIconKind.SHOPPING -> R.drawable.ic_cat_shopping
+        TransactionIconKind.DEFAULT -> R.drawable.ic_cat_tag
     }
 
     Box(
@@ -379,7 +416,7 @@ fun CategoryBadge(
     ) {
         Icon(
             painter = painterResource(id = iconRes),
-            contentDescription = category,
+            contentDescription = category.ifBlank { title },
             tint = fg,
             modifier = Modifier.size(size * 0.52f)
         )
@@ -391,57 +428,60 @@ fun CategoryBadge(
  */
 @Composable
 fun DefterdarLoadingSkeleton(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 1100f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerX"
-    )
-    val brush = Brush.linearGradient(
-        colors = listOf(
-            DefterdarColors.SurfaceSubtle,
-            Color(0xFFE2E8F0),
-            DefterdarColors.SurfaceSubtle
-        ),
-        start = Offset(translate - 260f, 0f),
-        end = Offset(translate, 220f)
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val brush = if (reducedMotion) {
+        Brush.linearGradient(listOf(DefterdarColors.SurfaceSubtle, DefterdarColors.SurfaceSubtle))
+    } else {
+        val transition = rememberInfiniteTransition(label = "shimmer")
+        val translate by transition.animateFloat(
+            initialValue = -300f,
+            targetValue = 1100f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shimmerX"
+        )
+        Brush.linearGradient(
+            colors = listOf(
+                DefterdarColors.SurfaceSubtle,
+                DefterdarColors.Divider,
+                DefterdarColors.SurfaceSubtle
+            ),
+            start = Offset(translate - 260f, 0f),
+            end = Offset(translate, 220f)
+        )
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(DefterdarSpacing.Lg),
+        verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Lg)
     ) {
-        // Hero bakiye kart iskeleti
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.6f)
+                .height(44.dp)
+                .clip(DefterdarCorners.CardShape)
+                .background(brush)
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(178.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .height(48.dp)
+                .clip(DefterdarCorners.CardShape)
                 .background(brush)
         )
-        // 2x2 özet iskeleti
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
+        repeat(5) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(DefterdarCorners.CardShape)
+                    .background(brush)
+            )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
-        }
-        // Son işlemler kart iskeleti
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(190.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(brush)
-        )
     }
 }
 
