@@ -22,8 +22,10 @@ import kotlin.math.abs
  * Bakiye rakamı 400 ms akarak değişir; gizli moddayken ([privacyMode]) veya
  * sistem animasyonları kapalıyken ([LocalReducedMotion]) akmadan anında güncellenir.
  *
- * Float hassasiyet kaybını önlemek için yalnız 0..1 ilerleme anime edilir,
- * ara değerler Double olarak hesaplanır ve animasyon durduğunda daima gerçek [amount] gösterilir.
+ * Float hassasiyet kaybını ve ilk kare sıçramasını önlemek için yalnız 0..1 ilerleme anime edilir:
+ * - Tutar değiştiğinde [LaunchedEffect] çalışana dek önceki [toAmount] korunur (ilk kare sıçraması yok).
+ * - Ara kareler Double olarak hesaplanır.
+ * - Animasyon durduğunda (`progress == 1f` ve hedef güncel) daima gerçek [amount] gösterilir.
  */
 @Composable
 fun AnimatedBalanceText(
@@ -59,7 +61,8 @@ fun AnimatedBalanceText(
         wasPrivacy = privacyMode
     }
 
-    val displayValue = if (privacyMode || reducedMotion || progress.value >= 1f) {
+    val isSettledOnTarget = progress.value >= 1f && abs(toAmount - amount) < 0.005
+    val displayValue = if (privacyMode || reducedMotion || isSettledOnTarget) {
         amount
     } else {
         fromAmount + (toAmount - fromAmount) * progress.value.toDouble()

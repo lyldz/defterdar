@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from accounting import compute_summary, format_month_label, get_15_to_14_cycle
+from accounting import compute_summary, format_month_label, get_15_to_14_cycle, is_shared_visible_expense
 from pdf_parser import (
     extract_text_from_image,
     extract_text_from_pdf,
@@ -62,12 +62,56 @@ SESSION_COOKIE_NAME = "defterdar_session"
 
 def get_current_user_id(defterdar_session: Optional[str] = Cookie(default=None)) -> str:
     ledger = load_ledger()
-    lock_enabled = ledger.get("settings", {}).get("lock_enabled", True)
+    settings = ledger.get("settings", {})
+    lock_enabled = settings.get("lock_enabled", True)
     if not lock_enabled:
         return "user_1"
     if not defterdar_session or defterdar_session not in ACTIVE_SESSIONS:
         raise HTTPException(status_code=401, detail="Oturum kilitli. Lütfen PIN kodunuzu girin.")
-    return ACTIVE_SESSIONS[defterdar_session]
+    uid = ACTIVE_SESSIONS[defterdar_session]
+    user_obj = next((u for u in settings.get("users", []) if u.get("id") == uid), None)
+    if user_obj is not None and user_obj.get("enabled", True) is False:
+        ACTIVE_SESSIONS.pop(defterdar_session, None)
+        raise HTTPException(status_code=401, detail="Kullanıcı hesabı devre dışı bırakılmış.")
+    return uid
+
+
+def _require_user_1(user_id: str, detail: str = "Bu işlem için yalnızca 1. Kullanıcı yetkilidir.") -> None:
+    if user_id != "user_1":
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def _revoke_user_sessions(target_user_id: str) -> None:
+    for tok in [t for t, uid in ACTIVE_SESSIONS.items() if uid == target_user_id]:
+        ACTIVE_SESSIONS.pop(tok, None)
+
+
+def _validate_user2_new_expense(
+    *,
+    expense_scope: str,
+    paid_by: Optional[str],
+    is_tas_ocagi: bool,
+    card_id: Optional[str],
+    image_filename: Optional[str],
+    receipt_id: Optional[str],
+    ledger: Dict[str, Any],
+    user_id: str,
+) -> None:
+    if expense_scope != "ortak":
+        raise HTTPException(status_code=403, detail="2. Kullanıcı yalnızca Ortak harcama ekleyebilir.")
+    if is_tas_ocagi:
+        raise HTTPException(status_code=403, detail="2. Kullanıcı Taş Ocağı kaydı ekleyemez.")
+    if paid_by is not None and paid_by.strip() and paid_by != user_id:
+        raise HTTPException(status_code=403, detail="2. Kullanıcı başka kullanıcı adına harcama ekleyemez.")
+    if card_id is not None and card_id.strip():
+        raise HTTPException(status_code=403, detail="2. Kullanıcı kredi kartı bağlayamaz.")
+    if image_filename is not None and image_filename.strip():
+        if not Path(image_filename).name.startswith("u2_"):
+            raise HTTPException(status_code=403, detail="Bu fiş görselini kullanma yetkiniz yok.")
+    if receipt_id is not None and receipt_id.strip():
+        rec = next((r for r in ledger.get("receipts", []) if r.get("id") == receipt_id), None)
+        if rec is None or rec.get("paid_by") != user_id:
+            raise HTTPException(status_code=403, detail="Başka kullanıcının fişine kalem eklenemez.")
 
 
 def _require_iso_date(value: Optional[str], field: str = "date") -> None:
@@ -490,10 +534,13 @@ def update_security_settings(payload: SecuritySettingsUpdate, user_id: str = Dep
             elif u["id"] == "user_2":
                 if payload.user_2_enabled is not None:
                     u["enabled"] = payload.user_2_enabled
+                    if payload.user_2_enabled is False:
+                        _revoke_user_sessions("user_2")
                 if payload.user_2_name:
                     u["name"] = payload.user_2_name.strip()
                 if payload.user_2_new_pin and len(payload.user_2_new_pin.strip()) >= 4:
                     u["pin_hash"] = hash_pin(payload.user_2_new_pin)
+                    _revoke_user_sessions("user_2")
 
         save_ledger(ledger)
         safe_ledger, summary = compute_summary(ledger, viewer_user_id=user_id)
@@ -502,6 +549,7 @@ def update_security_settings(payload: SecuritySettingsUpdate, user_id: str = Dep
 
 @app.get("/api/settings")
 def get_settings(user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Ayarları yalnızca 1. Kullanıcı görüntüleyebilir.")
     ledger = load_ledger()
     st = sanitize_settings({}, ledger.get("settings", {}))
     return {"status": "ok", "settings": {k: st[k] for k in CONFIG_KEYS}}
@@ -509,8 +557,7 @@ def get_settings(user_id: str = Depends(get_current_user_id)):
 
 @app.post("/api/settings/reset")
 def reset_settings_endpoint(user_id: str = Depends(get_current_user_id)):
-    if user_id != "user_1":
-        raise HTTPException(status_code=403, detail="Ayarları sadece 1. Kullanıcı sıfırlayabilir.")
+    _require_user_1(user_id, "Ayarları sadece 1. Kullanıcı sıfırlayabilir.")
     with ledger_lock():
         ledger = load_ledger()
         ledger["settings"] = reset_scalar_settings(ledger.get("settings", {}))
@@ -521,6 +568,7 @@ def reset_settings_endpoint(user_id: str = Depends(get_current_user_id)):
 
 @app.get("/api/settings/export")
 def export_settings_endpoint(user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Ayarları yalnızca 1. Kullanıcı dışa aktarabilir.")
     ledger = load_ledger()
     raw = export_settings_json(ledger.get("settings", {}))
     return Response(
@@ -558,6 +606,14 @@ def get_ledger(cycle_start: Optional[str] = None, user_id: str = Depends(get_cur
 @app.get("/api/uploads/{filename}")
 def get_receipt_image(filename: str, user_id: str = Depends(get_current_user_id)):
     clean_name = Path(filename).name
+    if user_id != "user_1":
+        ledger = load_ledger()
+        allowed = clean_name.startswith("u2_") or any(
+            Path(e.get("image_filename") or "").name == clean_name and is_shared_visible_expense(e)
+            for e in ledger.get("expenses", [])
+        )
+        if not allowed:
+            raise HTTPException(status_code=403, detail="Bu dosyaya erişim yetkiniz yok.")
     target = UPLOADS_DIR / clean_name
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Fiş görseli bulunamadı.")
@@ -571,6 +627,17 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
     _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
+        if user_id != "user_1":
+            _validate_user2_new_expense(
+                expense_scope=item.expense_scope,
+                paid_by=item.paid_by,
+                is_tas_ocagi=item.is_tas_ocagi,
+                card_id=item.card_id,
+                image_filename=item.image_filename,
+                receipt_id=item.receipt_id,
+                ledger=ledger,
+                user_id=user_id,
+            )
         if item.client_request_id:
             existing = next(
                 (entry for entry in ledger.get("expenses", [])
@@ -578,6 +645,10 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
                 None,
             )
             if existing is not None:
+                if user_id != "user_1" and (
+                    existing.get("paid_by") != user_id or not is_shared_visible_expense(existing)
+                ):
+                    raise HTTPException(status_code=403, detail="Bu istek kimliği başka bir kullanıcıya ait.")
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": existing, "summary": summary}
         total_p = item.total_price if item.total_price is not None else round(item.quantity * item.unit_price, 2)
@@ -593,19 +664,24 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
             "unit_price": round(item.unit_price, 2),
             "total_price": round(total_p, 2),
             "payment_method": item.payment_method,
-            "expense_scope": item.expense_scope,
-            "paid_by": item.paid_by or user_id,
-            "is_tas_ocagi": item.is_tas_ocagi,
+            "expense_scope": "ortak" if user_id != "user_1" else item.expense_scope,
+            "paid_by": user_id if user_id != "user_1" else (item.paid_by or user_id),
+            "is_tas_ocagi": False if user_id != "user_1" else item.is_tas_ocagi,
             "is_bag": item.is_bag,
             "image_filename": item.image_filename or "",
             "notes": item.notes,
-            "card_id": item.card_id or "",
+            "card_id": "" if user_id != "user_1" else (item.card_id or ""),
             "created_at": datetime.now().isoformat(),
         }
         if item.client_request_id:
             new_item["client_request_id"] = item.client_request_id
         if bool(ledger.get("settings", {}).get("enforce_special_rules", True)):
             enforce_bill_and_special_rules(new_item)
+        if user_id != "user_1" and not is_shared_visible_expense(new_item):
+            raise HTTPException(
+                status_code=403,
+                detail="2. Kullanıcı yalnızca Ortak harcama ekleyebilir; şahsi, Vodafone veya Taş Ocağı kaydı ekleyemez.",
+            )
         ledger["expenses"].insert(0, new_item)
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
@@ -614,6 +690,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
 
 @app.put("/api/expenses/{item_id}")
 def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Harcama düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     if payload.date is not None:
         _require_iso_date(payload.date)
     if payload.quantity is not None and payload.quantity <= 0:
@@ -622,8 +699,6 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
         ledger = load_ledger()
         for e in ledger.get("expenses", []):
             if e.get("id") == item_id:
-                if user_id == "user_2" and e.get("paid_by", "user_1") != "user_2" and e.get("expense_scope") == "sahsi":
-                    raise HTTPException(status_code=403, detail="Yetkiniz yok.")
                 enforce_rules = bool(ledger.get("settings", {}).get("enforce_special_rules", True))
                 # Kullanıcının ekranda gördüğü kategori (okuma sırasında kurallar uygulanır)
                 shown_category = (enforce_bill_and_special_rules(dict(e)) if enforce_rules else e).get("category")
@@ -677,6 +752,7 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
 
 @app.post("/api/expenses/{item_id}/toggle-scope")
 def toggle_expense_scope(item_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Harcama kapsamını yalnızca 1. Kullanıcı değiştirebilir.")
     with ledger_lock():
         ledger = load_ledger()
         for e in ledger.get("expenses", []):
@@ -697,6 +773,7 @@ def toggle_expense_scope(item_id: str, user_id: str = Depends(get_current_user_i
 
 @app.delete("/api/expenses/{item_id}")
 def delete_expense(item_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Harcama silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         removed = _remove_by_id(ledger, "expenses", item_id, "Harcama kalemi bulunamadı.")
@@ -716,13 +793,30 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
         raise HTTPException(status_code=422, detail="Fişte en az bir kalem olmalı.")
     with ledger_lock():
         ledger = load_ledger()
+        if user_id != "user_1":
+            if payload.paid_by is not None and payload.paid_by.strip() and payload.paid_by != user_id:
+                raise HTTPException(status_code=403, detail="2. Kullanıcı başka kullanıcı adına fiş ekleyemez.")
+            if payload.image_filename is not None and payload.image_filename.strip():
+                if not Path(payload.image_filename).name.startswith("u2_"):
+                    raise HTTPException(status_code=403, detail="Bu fiş görselini kullanma yetkiniz yok.")
         receipt_id = f"rcp_{uuid.uuid4().hex[:8]}"
         total_amount = 0.0
         created_items = []
-        payer = payload.paid_by or user_id
+        payer = user_id if user_id != "user_1" else (payload.paid_by or user_id)
         default_merchant = payload.merchant.strip() or "Market"
 
         for it in payload.items:
+            if user_id != "user_1":
+                _validate_user2_new_expense(
+                    expense_scope=it.expense_scope,
+                    paid_by=it.paid_by,
+                    is_tas_ocagi=it.is_tas_ocagi,
+                    card_id=None,
+                    image_filename=None,
+                    receipt_id=None,
+                    ledger=ledger,
+                    user_id=user_id,
+                )
             item_date = (it.date or "").strip() or payload.date
             if item_date != payload.date:
                 _require_iso_date(item_date, "item.date")
@@ -744,9 +838,9 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
                 "unit_price": round(it.unit_price, 2),
                 "total_price": round(total_p, 2),
                 "payment_method": payload.payment_method,
-                "expense_scope": it.expense_scope,
-                "paid_by": it.paid_by or payer,
-                "is_tas_ocagi": it.is_tas_ocagi,
+                "expense_scope": "ortak" if user_id != "user_1" else it.expense_scope,
+                "paid_by": user_id if user_id != "user_1" else (it.paid_by or payer),
+                "is_tas_ocagi": False if user_id != "user_1" else it.is_tas_ocagi,
                 "is_bag": it.is_bag,
                 "image_filename": payload.image_filename or "",
                 "notes": it.notes or payload.notes,
@@ -754,6 +848,11 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
             }
             if bool(ledger.get("settings", {}).get("enforce_special_rules", True)):
                 enforce_bill_and_special_rules(exp_obj)
+            if user_id != "user_1" and not is_shared_visible_expense(exp_obj):
+                raise HTTPException(
+                    status_code=403,
+                    detail="2. Kullanıcı yalnızca Ortak harcama ekleyebilir; şahsi, Vodafone veya Taş Ocağı kaydı ekleyemez.",
+                )
             total_amount += exp_obj["total_price"]
             created_items.append(exp_obj)
 
@@ -783,6 +882,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
 
 @app.post("/api/incomes")
 def add_income(item: IncomeCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Gelir ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
@@ -806,6 +906,7 @@ def add_income(item: IncomeCreate, user_id: str = Depends(get_current_user_id)):
 
 @app.post("/api/payroll")
 def add_payroll_with_kmh(payload: PayrollWithBankDeductionCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Maaş kaydı yetkisi yalnızca 1. Kullanıcıya aittir.")
     _require_iso_date(payload.date)
     with ledger_lock():
         ledger = load_ledger()
@@ -845,6 +946,7 @@ def add_payroll_with_kmh(payload: PayrollWithBankDeductionCreate, user_id: str =
 
 @app.delete("/api/incomes/{item_id}")
 def delete_income(item_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Gelir silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "incomes", item_id, "Gelir kaydı bulunamadı.")
@@ -855,6 +957,7 @@ def delete_income(item_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.put("/api/incomes/{item_id}")
 def update_income(item_id: str, payload: IncomeUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Gelir düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         item = _update_by_id(ledger, "incomes", item_id, payload, "Gelir kaydı bulunamadı.")
@@ -865,6 +968,7 @@ def update_income(item_id: str, payload: IncomeUpdate, user_id: str = Depends(ge
 
 @app.post("/api/bank-deductions")
 def add_bank_deduction(item: BankDeductionCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Banka kesintisi ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
@@ -887,6 +991,7 @@ def add_bank_deduction(item: BankDeductionCreate, user_id: str = Depends(get_cur
 
 @app.delete("/api/bank-deductions/{item_id}")
 def delete_bank_deduction(item_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Banka kesintisi silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "bank_deductions", item_id, "Banka kesintisi bulunamadı.")
@@ -897,6 +1002,7 @@ def delete_bank_deduction(item_id: str, user_id: str = Depends(get_current_user_
 
 @app.put("/api/bank-deductions/{item_id}")
 def update_bank_deduction(item_id: str, payload: BankDeductionUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Banka kesintisi düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         item = _update_by_id(ledger, "bank_deductions", item_id, payload, "Banka kesintisi bulunamadı.")
@@ -909,6 +1015,7 @@ def update_bank_deduction(item_id: str, payload: BankDeductionUpdate, user_id: s
 
 @app.post("/api/credit-cards")
 def add_credit_card(item: CreditCardCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kredi kartı ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         rem = round(item.statement_debt - item.paid_amount, 2)
@@ -934,6 +1041,7 @@ def add_credit_card(item: CreditCardCreate, user_id: str = Depends(get_current_u
 
 @app.post("/api/credit-cards/{card_id}/pay")
 def pay_credit_card(card_id: str, payment: DebtPaymentInput, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kredi kartı ödeme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         for card in ledger["credit_cards"]:
@@ -953,6 +1061,7 @@ def pay_credit_card(card_id: str, payment: DebtPaymentInput, user_id: str = Depe
 
 @app.put("/api/credit-cards/{card_id}")
 def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kredi kartı düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         card = _update_by_id(ledger, "credit_cards", card_id, payload, "Kredi kartı kaydı bulunamadı.", ("due_date",))
@@ -965,6 +1074,7 @@ def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = D
 
 @app.delete("/api/credit-cards/{card_id}")
 def delete_credit_card(card_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kredi kartı silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "credit_cards", card_id, "Kredi kartı kaydı bulunamadı.")
@@ -975,6 +1085,7 @@ def delete_credit_card(card_id: str, user_id: str = Depends(get_current_user_id)
 
 @app.post("/api/hand-debts")
 def add_hand_debt(item: HandDebtCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Elden borç ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         rem = max(0.0, round(item.borrowed_amount - item.paid_amount, 4))
@@ -1002,6 +1113,7 @@ def add_hand_debt(item: HandDebtCreate, user_id: str = Depends(get_current_user_
 
 @app.post("/api/hand-debts/{debt_id}/pay")
 def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Elden borç ödeme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         for hd in ledger["hand_debts"]:
@@ -1021,6 +1133,7 @@ def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depend
 
 @app.put("/api/hand-debts/{debt_id}")
 def update_hand_debt(debt_id: str, payload: HandDebtUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Elden borç düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         hd = _update_by_id(ledger, "hand_debts", debt_id, payload, "Elden borç kaydı bulunamadı.", ("borrow_date", "due_date"))
@@ -1032,6 +1145,7 @@ def update_hand_debt(debt_id: str, payload: HandDebtUpdate, user_id: str = Depen
 
 @app.delete("/api/hand-debts/{debt_id}")
 def delete_hand_debt(debt_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Elden borç silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "hand_debts", debt_id, "Elden borç kaydı bulunamadı.")
@@ -1042,6 +1156,7 @@ def delete_hand_debt(debt_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.put("/api/gold-prices")
 def update_gold_prices(prices: GoldPricesUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Altın/döviz kurlarını yalnızca 1. Kullanıcı güncelleyebilir.")
     with ledger_lock():
         ledger = load_ledger()
         ledger["settings"]["gold_prices"] = {
@@ -1106,6 +1221,7 @@ def _fetch_live_rates_from_web() -> Dict[str, Any]:
 
 @app.get("/api/gold-prices/live")
 def get_live_gold_prices(user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Canlı piyasa kurlarını yalnızca 1. Kullanıcı çekebilir.")
     try:
         return _fetch_live_rates_from_web()
     except Exception as exc:
@@ -1129,6 +1245,7 @@ class GoalUpdate(BaseModel):
 
 @app.post("/api/goals")
 def create_goal(payload: GoalCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Hedef ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     title = payload.title.strip()
     if not title or payload.target_amount <= 0:
         raise HTTPException(status_code=400, detail="Hedef adı ve pozitif hedef tutarı gerekli.")
@@ -1149,6 +1266,7 @@ def create_goal(payload: GoalCreate, user_id: str = Depends(get_current_user_id)
 
 @app.put("/api/goals/{goal_id}")
 def update_goal(goal_id: str, payload: GoalUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Hedef düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         goals = ledger.setdefault("goals", [])
@@ -1171,6 +1289,7 @@ def update_goal(goal_id: str, payload: GoalUpdate, user_id: str = Depends(get_cu
 
 @app.delete("/api/goals/{goal_id}")
 def delete_goal(goal_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Hedef silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "goals", goal_id, "Hedef bulunamadı.")
@@ -1182,6 +1301,7 @@ def delete_goal(goal_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.put("/api/budgets")
 def update_budgets(payload: BudgetsUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Bütçe limitlerini yalnızca 1. Kullanıcı değiştirebilir.")
     from rules import CATEGORY_GROUPS
     valid = {g["id"] for g in CATEGORY_GROUPS}
     with ledger_lock():
@@ -1206,6 +1326,7 @@ def _cycle_start_of(ledger: Dict[str, Any], date_str: str) -> str:
 
 @app.post("/api/recurring")
 def add_recurring(item: RecurringCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Tekrarlayan işlem ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     if item.mark_applied_date:
         _require_iso_date(item.mark_applied_date)
     with ledger_lock():
@@ -1223,6 +1344,7 @@ def add_recurring(item: RecurringCreate, user_id: str = Depends(get_current_user
 
 @app.delete("/api/recurring/{rec_id}")
 def delete_recurring(rec_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Tekrarlayan işlem silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "recurring", rec_id, "Tekrarlayan işlem bulunamadı.")
@@ -1234,6 +1356,7 @@ def delete_recurring(rec_id: str, user_id: str = Depends(get_current_user_id)):
 @app.post("/api/recurring/{rec_id}/apply")
 def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends(get_current_user_id)):
     """Tekrarlayan işlemi bu dönem için gerçek kayda dönüştürür (tutar bu sefere özel değiştirilebilir)."""
+    _require_user_1(user_id, "Tekrarlayan işlem uygulama yetkisi yalnızca 1. Kullanıcıya aittir.")
     date_str = payload.date or datetime.now().strftime("%Y-%m-%d")
     _require_iso_date(date_str)
     with ledger_lock():
@@ -1272,6 +1395,7 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
 
 @app.post("/api/aidat")
 def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Aidat ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         aidat_list = ledger.setdefault("aidat_ledger", [])
@@ -1325,6 +1449,7 @@ def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_i
 
 @app.post("/api/aidat/{aidat_id}/pay")
 def mark_aidat_paid(aidat_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Aidat ödeme işaretleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         for a in ledger.setdefault("aidat_ledger", []):
@@ -1366,6 +1491,7 @@ def mark_aidat_paid(aidat_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.put("/api/aidat/{aidat_id}")
 def update_aidat(aidat_id: str, payload: AidatUpdate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Aidat düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         a = _update_by_id(ledger, "aidat_ledger", aidat_id, payload, "Aidat kaydı bulunamadı.", ())
@@ -1381,6 +1507,7 @@ def update_aidat(aidat_id: str, payload: AidatUpdate, user_id: str = Depends(get
 
 @app.delete("/api/aidat/{aidat_id}")
 def delete_aidat(aidat_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Aidat silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         target = _remove_by_id(ledger, "aidat_ledger", aidat_id, "Aidat kaydı bulunamadı.")
@@ -1393,6 +1520,15 @@ def delete_aidat(aidat_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.post("/api/settlements")
 def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Mahsuplaşma kaydı yetkisi yalnızca 1. Kullanıcıya aittir.")
+    if payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Mahsuplaşma tutarı sıfırdan büyük olmalıdır.")
+    if (
+        payload.from_user not in ("user_1", "user_2")
+        or payload.to_user not in ("user_1", "user_2")
+        or payload.from_user == payload.to_user
+    ):
+        raise HTTPException(status_code=400, detail="Geçersiz mahsuplaşma yönü.")
     with ledger_lock():
         ledger = load_ledger()
         new_s = {
@@ -1415,6 +1551,7 @@ def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current
 
 @app.post("/api/categories")
 def add_category_or_tab(payload: CategoryAddInput, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kategori ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Kategori veya sekme adı boş olamaz.")
@@ -1446,6 +1583,7 @@ def add_category_or_tab(payload: CategoryAddInput, user_id: str = Depends(get_cu
 
 @app.put("/api/categories/reorder")
 def reorder_categories(payload: CategoryReorderInput, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kategori sıralama yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         cats = ledger.setdefault("categories", {})
@@ -1458,6 +1596,7 @@ def reorder_categories(payload: CategoryReorderInput, user_id: str = Depends(get
 
 @app.post("/api/categories/toggle-hide")
 def toggle_hide_category(payload: CategoryAddInput, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Kategori gizleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         cats = ledger.setdefault("categories", {})
@@ -1473,6 +1612,7 @@ def toggle_hide_category(payload: CategoryAddInput, user_id: str = Depends(get_c
 
 @app.post("/api/custom-entries")
 def add_custom_entry(entry: CustomEntryCreate, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Özel kayıt ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         new_entry = {
@@ -1493,6 +1633,7 @@ def add_custom_entry(entry: CustomEntryCreate, user_id: str = Depends(get_curren
 
 @app.delete("/api/custom-entries/{entry_id}")
 def delete_custom_entry(entry_id: str, user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "Özel kayıt silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
         _remove_by_id(ledger, "custom_entries", entry_id, "Kayıt bulunamadı.")
@@ -1517,7 +1658,8 @@ async def parse_uploaded_pdf(
         safe_orig = Path(file.filename).name
         filename = safe_orig
         content = await file.read()
-        saved_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}_{safe_orig}"
+        prefix = "u2_" if user_id != "user_1" else ""
+        saved_name = f"{prefix}{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}_{safe_orig}"
         save_path = UPLOADS_DIR / saved_name
         await run_in_threadpool(save_path.write_bytes, content)
 
@@ -1571,6 +1713,7 @@ def _run_git(args: List[str], timeout: int = 30) -> subprocess.CompletedProcess:
 
 @app.post("/api/github-sync")
 def sync_to_github(user_id: str = Depends(get_current_user_id)):
+    _require_user_1(user_id, "GitHub yedekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with _GIT_SYNC_LOCK:
         try:
             with ledger_lock():

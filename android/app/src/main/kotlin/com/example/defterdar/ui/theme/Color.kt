@@ -37,7 +37,16 @@ data class DefterdarPalette(
     val indigo: Color,
     val indigoDark: Color,
     val indigoSoft: Color,
-    val indigoBorder: Color
+    val indigoBorder: Color,
+    // İşlem kategori rozetleri için yumuşak anlamsal tonlar (açık/koyu tema uyumlu)
+    val amberSoft: Color,
+    val amberFg: Color,
+    val orangeSoft: Color,
+    val orangeFg: Color,
+    val skySoft: Color,
+    val skyFg: Color,
+    val violetSoft: Color,
+    val violetFg: Color
 )
 
 val LightDefterdarPalette = DefterdarPalette(
@@ -69,7 +78,15 @@ val LightDefterdarPalette = DefterdarPalette(
     indigo = Color(0xFF1E3A8A),
     indigoDark = Color(0xFF1E3A8A),
     indigoSoft = Color(0xFFEFF6FF),
-    indigoBorder = Color(0xFFBFDBFE)
+    indigoBorder = Color(0xFFBFDBFE),
+    amberSoft = Color(0xFFFEF3C7),
+    amberFg = Color(0xFFB45309),
+    orangeSoft = Color(0xFFFFEDD5),
+    orangeFg = Color(0xFFC2410C),
+    skySoft = Color(0xFFE0F2FE),
+    skyFg = Color(0xFF0369A1),
+    violetSoft = Color(0xFFF3E8FF),
+    violetFg = Color(0xFF7E22CE)
 )
 
 val DarkDefterdarPalette = DefterdarPalette(
@@ -101,7 +118,15 @@ val DarkDefterdarPalette = DefterdarPalette(
     indigo = Color(0xFF60A5FA),
     indigoDark = Color(0xFF93C5FD),
     indigoSoft = Color(0xFF172544),
-    indigoBorder = Color(0xFF2B467C)
+    indigoBorder = Color(0xFF2B467C),
+    amberSoft = Color(0xFF332510),
+    amberFg = Color(0xFFFBBF24),
+    orangeSoft = Color(0xFF341D12),
+    orangeFg = Color(0xFFFB923C),
+    skySoft = Color(0xFF0E293B),
+    skyFg = Color(0xFF38BDF8),
+    violetSoft = Color(0xFF271A3A),
+    violetFg = Color(0xFFC084FC)
 )
 
 val LocalDefterdarPalette = staticCompositionLocalOf { LightDefterdarPalette }
@@ -174,4 +199,14 @@ object DefterdarColors {
     val IndigoDark: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoDark
     val IndigoSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoSoft
     val IndigoBorder: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.indigoBorder
+
+    // Kategori rozet tonları
+    val BadgeAmberSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.amberSoft
+    val BadgeAmberFg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.amberFg
+    val BadgeOrangeSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.orangeSoft
+    val BadgeOrangeFg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.orangeFg
+    val BadgeSkySoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.skySoft
+    val BadgeSkyFg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.skyFg
+    val BadgeVioletSoft: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.violetSoft
+    val BadgeVioletFg: Color @Composable @ReadOnlyComposable get() = LocalDefterdarPalette.current.violetFg
 }

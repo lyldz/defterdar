@@ -236,8 +236,15 @@ fun ExpenseAddForm(
         )
 
         // 2. Kategori düğmeleri + Tümü
+        val displayCategories = remember(quickCategories, draft.expenseCategory) {
+            if (draft.expenseCategory.isNotBlank() && draft.expenseCategory !in quickCategories) {
+                listOf(draft.expenseCategory) + quickCategories
+            } else {
+                quickCategories
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)) {
-            items(quickCategories) { cat ->
+            items(displayCategories) { cat ->
                 FilterChip(
                     selected = !draft.expenseIsTasOcagi && draft.expenseCategory == cat,
                     onClick = {
@@ -250,16 +257,9 @@ fun ExpenseAddForm(
             }
             item {
                 FilterChip(
-                    selected = draft.expenseCategory !in quickCategories && !draft.expenseIsTasOcagi,
+                    selected = false,
                     onClick = { showCategoryDialog = true },
-                    label = {
-                        val extraLabel = if (draft.expenseCategory !in quickCategories && !draft.expenseIsTasOcagi) {
-                            draft.expenseCategory
-                        } else {
-                            "Diğer…"
-                        }
-                        Text(extraLabel, style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold)
-                    }
+                    label = { Text("Tümü…", style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold) }
                 )
             }
         }
