@@ -409,6 +409,8 @@ fun ExpensesScreen(
                             val firstItem = block.items.first()
                             CompactTransactionRow(
                                 category = firstItem.category.ifBlank { "Market" },
+                                badgeTitle = firstItem.itemName,
+                                merchant = block.merchant,
                                 title = "${block.merchant.ifBlank { "Fiş" }} · ${block.items.size} kalem",
                                 subtitle = "${block.date} · ${block.paymentMethod}",
                                 amountText = "−${formatMoney(block.total, privacyMode, cur)}",
@@ -418,14 +420,14 @@ fun ExpensesScreen(
                             val item = block.items.first()
                             val isSahsi = item.expenseScope == "sahsi"
                             val titleText = item.itemName.ifBlank { item.category }
+                            val merchantText = item.merchant.ifBlank { item.merchantTag }
                             val subText = buildString {
                                 append(item.date)
                                 append(" · ")
                                 append(if (isSahsi) "Şahsi" else "Ortak")
-                                val place = item.merchant.ifBlank { item.merchantTag }
-                                if (place.isNotBlank() && !place.equals("Genel", ignoreCase = true) && !place.equals(titleText, ignoreCase = true)) {
+                                if (merchantText.isNotBlank() && !merchantText.equals("Genel", ignoreCase = true) && !merchantText.equals(titleText, ignoreCase = true)) {
                                     append(" · ")
-                                    append(place)
+                                    append(merchantText)
                                 }
                             }
                             SwipeableTransactionRow(
@@ -433,7 +435,9 @@ fun ExpensesScreen(
                                 onDelete = { requestDelete(item) }
                             ) {
                                 CompactTransactionRow(
-                                    category = item.category.ifBlank { item.itemName },
+                                    category = item.category,
+                                    badgeTitle = item.itemName,
+                                    merchant = merchantText,
                                     title = titleText,
                                     subtitle = subText,
                                     amountText = "−${formatMoney(item.totalPrice, privacyMode, cur)}",
@@ -570,6 +574,8 @@ fun ExpensesScreen(
 @Composable
 private fun CompactTransactionRow(
     category: String,
+    badgeTitle: String = "",
+    merchant: String = "",
     title: String,
     subtitle: String,
     amountText: String,
@@ -589,7 +595,12 @@ private fun CompactTransactionRow(
             horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md),
             modifier = Modifier.weight(1f)
         ) {
-            CategoryBadge(category = category, size = 36.dp)
+            CategoryBadge(
+                category = category,
+                title = badgeTitle.ifBlank { title },
+                merchant = merchant,
+                size = 36.dp
+            )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -651,19 +662,31 @@ private fun ExpenseDetailSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = item.itemName.ifBlank { item.category },
-                            style = DefterdarType.Title,
-                            color = DefterdarColors.InkPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+                    ) {
+                        CategoryBadge(
+                            category = item.category,
+                            title = item.itemName,
+                            merchant = item.merchant.ifBlank { item.merchantTag },
+                            size = 40.dp
                         )
-                        Text(
-                            text = "${item.date} · ${item.merchant.ifBlank { item.merchantTag }} · ${item.category}",
-                            style = DefterdarType.Caption,
-                            color = DefterdarColors.InkSecondary
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.itemName.ifBlank { item.category },
+                                style = DefterdarType.Title,
+                                color = DefterdarColors.InkPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${item.date} · ${item.merchant.ifBlank { item.merchantTag }} · ${item.category}",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary
+                            )
+                        }
                     }
                     Spacer(Modifier.width(DefterdarSpacing.Sm))
                     Text(
@@ -770,24 +793,37 @@ private fun ReceiptDetailSheet(
                     .padding(bottom = DefterdarSpacing.Xl),
                 verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
             ) {
+                val firstReceiptItem = block.items.firstOrNull()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = block.merchant.ifBlank { "Fiş" },
-                            style = DefterdarType.Title,
-                            color = DefterdarColors.InkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+                    ) {
+                        CategoryBadge(
+                            category = firstReceiptItem?.category.orEmpty().ifBlank { "Market" },
+                            title = firstReceiptItem?.itemName.orEmpty(),
+                            merchant = block.merchant,
+                            size = 40.dp
                         )
-                        Text(
-                            text = "${block.date} · ${block.items.size} kalem · ${block.paymentMethod}",
-                            style = DefterdarType.Caption,
-                            color = DefterdarColors.InkSecondary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = block.merchant.ifBlank { "Fiş" },
+                                style = DefterdarType.Title,
+                                color = DefterdarColors.InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${block.date} · ${block.items.size} kalem · ${block.paymentMethod}",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary
+                            )
+                        }
                     }
                     Spacer(Modifier.width(DefterdarSpacing.Sm))
                     Text(
@@ -820,19 +856,31 @@ private fun ReceiptDetailSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.itemName,
-                                    style = DefterdarType.BodyStrong,
-                                    color = DefterdarColors.InkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
+                            ) {
+                                CategoryBadge(
+                                    category = item.category,
+                                    title = item.itemName,
+                                    merchant = item.merchant.ifBlank { block.merchant },
+                                    size = 30.dp
                                 )
-                                Text(
-                                    text = "${item.category} · ${if (isSahsi) "Şahsi" else "Ortak"}",
-                                    style = DefterdarType.Caption,
-                                    color = DefterdarColors.InkMuted
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.itemName,
+                                        style = DefterdarType.BodyStrong,
+                                        color = DefterdarColors.InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.category} · ${if (isSahsi) "Şahsi" else "Ortak"}",
+                                        style = DefterdarType.Caption,
+                                        color = DefterdarColors.InkMuted
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(DefterdarSpacing.Sm))
                             Text(

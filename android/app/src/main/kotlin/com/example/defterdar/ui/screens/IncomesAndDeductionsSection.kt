@@ -57,6 +57,10 @@ import com.example.defterdar.ui.theme.DefterdarType
 private data class IncomeEditTarget(val title: String, val path: String, val fields: List<EditField>)
 private data class IncomeDeleteTarget(val title: String, val message: String, val onConfirm: () -> Unit)
 private data class IncomeDetailTarget(
+    val badgeCategory: String,
+    val badgeTitle: String,
+    val badgeMerchant: String,
+    val isIncome: Boolean,
     val title: String,
     val subtitle: String,
     val amountText: String,
@@ -190,13 +194,20 @@ fun IncomesAndDeductionsSection(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
                                 CompactIncomeRow(
-                                    badgeCategory = "Gelir",
+                                    badgeCategory = inc.category,
+                                    badgeTitle = inc.title,
+                                    badgeMerchant = "",
+                                    isIncome = true,
                                     title = inc.title,
                                     subtitle = subtitle,
                                     amountText = amountText,
                                     amountColor = incomeColor,
                                     onClick = {
                                         detailTarget = IncomeDetailTarget(
+                                            badgeCategory = inc.category,
+                                            badgeTitle = inc.title,
+                                            badgeMerchant = "",
+                                            isIncome = true,
                                             title = inc.title,
                                             subtitle = subtitle,
                                             amountText = amountText,
@@ -254,13 +265,20 @@ fun IncomesAndDeductionsSection(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SwipeableTransactionRow(onEdit = openEdit, onDelete = openDelete) {
                                 CompactIncomeRow(
-                                    badgeCategory = "Fatura",
+                                    badgeCategory = d.category,
+                                    badgeTitle = d.title,
+                                    badgeMerchant = d.bankName,
+                                    isIncome = false,
                                     title = d.title,
                                     subtitle = subtitle,
                                     amountText = amountText,
                                     amountColor = expenseColor,
                                     onClick = {
                                         detailTarget = IncomeDetailTarget(
+                                            badgeCategory = d.category,
+                                            badgeTitle = d.title,
+                                            badgeMerchant = d.bankName,
+                                            isIncome = false,
                                             title = d.title,
                                             subtitle = subtitle,
                                             amountText = amountText,
@@ -301,15 +319,28 @@ fun IncomesAndDeductionsSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = dt.title,
-                                style = DefterdarType.Title,
-                                color = DefterdarColors.InkPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+                        ) {
+                            CategoryBadge(
+                                category = dt.badgeCategory,
+                                title = dt.badgeTitle,
+                                merchant = dt.badgeMerchant,
+                                isIncome = dt.isIncome,
+                                size = 40.dp
                             )
-                            Text(dt.subtitle, style = DefterdarType.Caption, color = DefterdarColors.InkSecondary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = dt.title,
+                                    style = DefterdarType.Title,
+                                    color = DefterdarColors.InkPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(dt.subtitle, style = DefterdarType.Caption, color = DefterdarColors.InkSecondary)
+                            }
                         }
                         Spacer(Modifier.width(DefterdarSpacing.Sm))
                         Text(dt.amountText, style = DefterdarType.AmountTitle, color = dt.amountColor, softWrap = false)
@@ -377,6 +408,9 @@ fun IncomesAndDeductionsSection(
 @Composable
 private fun CompactIncomeRow(
     badgeCategory: String,
+    badgeTitle: String = "",
+    badgeMerchant: String = "",
+    isIncome: Boolean = false,
     title: String,
     subtitle: String,
     amountText: String,
@@ -397,7 +431,13 @@ private fun CompactIncomeRow(
             horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md),
             modifier = Modifier.weight(1f)
         ) {
-            CategoryBadge(category = badgeCategory, size = 36.dp)
+            CategoryBadge(
+                category = badgeCategory,
+                title = badgeTitle.ifBlank { title },
+                merchant = badgeMerchant,
+                isIncome = isIncome,
+                size = 36.dp
+            )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
