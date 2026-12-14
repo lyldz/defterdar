@@ -132,6 +132,10 @@ class TransactionIconResolverTest {
 
         // "İstanbulkart" ulaşım olmalı, kredi kartı değil
         assertEquals(TransactionIconKind.TRANSPORT, TransactionIconResolver.resolve("Diğer", title = "İstanbulkart"))
+
+        // "taksi" taksit içinde ulaşım olarak eşleşmemeli
+        assertEquals(TransactionIconKind.TRANSPORT, TransactionIconResolver.resolve("Diğer", title = "Taksi ücreti"))
+        assertEquals(TransactionIconKind.DEBT_GOLD, TransactionIconResolver.resolve("Diğer", title = "Taksit ödemesi"))
     }
 
     @Test

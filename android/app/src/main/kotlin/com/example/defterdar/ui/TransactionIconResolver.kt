@@ -135,6 +135,10 @@ object TransactionIconResolver {
             phrases = setOf("su fatura", "icme su")
         ),
         MatchRule(
+            kind = TransactionIconKind.SHOPPING,
+            wordPrefixes = setOf("elektronik", "bilgisayar")
+        ),
+        MatchRule(
             kind = TransactionIconKind.INTERNET,
             wholeWords = setOf("gsm", "wifi", "hat", "hatti", "sms", "adsl", "vdsl"),
             wordPrefixes = setOf("internet", "telefon", "fiber", "telekom", "operator"),
@@ -174,8 +178,8 @@ object TransactionIconResolver {
         ),
         MatchRule(
             kind = TransactionIconKind.TRANSPORT,
-            wholeWords = setOf("hgs", "ogs", "mtv", "arac", "araci", "oto", "tren", "ucak"),
-            wordPrefixes = setOf("ulasim", "otobus", "metro", "tramvay", "vapur", "feribot", "taksi", "dolmus", "minibus", "bilet", "otopark", "lastik", "kasko", "istanbulkart", "kentkart", "ankarakart", "bursakart", "izmirim"),
+            wholeWords = setOf("hgs", "ogs", "mtv", "arac", "araci", "oto", "tren", "ucak", "taksi", "taksici"),
+            wordPrefixes = setOf("ulasim", "otobus", "metro", "tramvay", "vapur", "feribot", "dolmus", "minibus", "bilet", "otopark", "lastik", "kasko", "istanbulkart", "kentkart", "ankarakart", "bursakart", "izmirim"),
             phrases = setOf("arac bakim", "oto yikama", "trafik sigorta")
         ),
         MatchRule(
@@ -223,7 +227,7 @@ object TransactionIconResolver {
         ),
         MatchRule(
             kind = TransactionIconKind.SHOPPING,
-            wordPrefixes = setOf("alisveris", "elektronik", "bilgisayar", "hediye", "cicek", "magaza", "kargo")
+            wordPrefixes = setOf("alisveris", "hediye", "cicek", "magaza", "kargo")
         )
     )
 
