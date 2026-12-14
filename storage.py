@@ -63,6 +63,7 @@ def ensure_defaults(data: Dict[str, Any]) -> Dict[str, Any]:
     data.setdefault("expenses", [])
     data.setdefault("credit_cards", [])
     data.setdefault("hand_debts", [])
+    data.setdefault("archived_debt_payments", [])
     data.setdefault("aidat_ledger", [])
     data.setdefault("settlements", [])
     data.setdefault("custom_entries", [])

@@ -114,6 +114,45 @@ def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str
     return round(amount * rate, 2)
 
 
+def compute_hand_debt_paid_tl(hd: Dict[str, Any]) -> float:
+    """
+    Returns the TL cash outflow already paid for a hand/gold/FX debt without estimating
+    legacy non-TRY payments from current exchange rates (which would make wallet balance drift).
+    """
+    if not isinstance(hd, dict):
+        return 0.0
+    asset = hd.get("asset_type", "TRY")
+    if asset == "TRY":
+        try:
+            return round(max(0.0, float(hd.get("paid_amount", 0) or 0)), 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    paid_tl = 0.0
+    for p in hd.get("payments", []) or []:
+        if not isinstance(p, dict):
+            continue
+        raw_tl = p.get("tl_amount")
+        if raw_tl is None:
+            continue
+        try:
+            val = float(raw_tl)
+        except (TypeError, ValueError):
+            continue
+        if val > 0:
+            paid_tl += val
+
+    if paid_tl == 0.0 and hd.get("paid_tl_amount") is not None:
+        try:
+            val = float(hd.get("paid_tl_amount") or 0)
+            if val > 0:
+                paid_tl = val
+        except (TypeError, ValueError):
+            pass
+
+    return round(paid_tl, 2)
+
+
 def _is_user_2_enabled(users: List[Dict[str, Any]]) -> bool:
     """Return True only when user_2 exists in settings.users and is explicitly enabled."""
     for u in users or []:
@@ -527,20 +566,32 @@ def compute_summary(
 
     for hd in visible_hand_debts:
         rem = float(hd.get("remaining_amount", 0))
-        paid = float(hd.get("paid_amount", 0))
         asset = hd.get("asset_type", "TRY")
         tl_val = compute_gold_or_fx_tl_value(asset, rem, prices)
         hd["remaining_tl_value"] = tl_val
         hd["unit_rate_tl"] = float(prices.get(asset, 1.0)) if asset != "TRY" else 1.0
         hand_debt_total_tl += tl_val
-        if asset == "TRY":
-            hand_debt_paid_tl += paid
+        hand_debt_paid_tl += compute_hand_debt_paid_tl(hd)
         if hd.get("subtab") == "Altın Borcu" or asset in ["gram_24", "gram_22", "ceyrek", "yarim", "tam", "cumhuriyet"]:
             gold_debt_total_tl += tl_val
             gold_breakdown[asset] = round(gold_breakdown.get(asset, 0.0) + rem, 2)
 
     hand_debt_total_tl = round(hand_debt_total_tl, 2)
     gold_debt_total_tl = round(gold_debt_total_tl, 2)
+    hand_debt_paid_tl = round(hand_debt_paid_tl, 2)
+
+    archived_debt_paid_tl = 0.0
+    if not is_restricted:
+        for arch in ledger.get("archived_debt_payments", []) or []:
+            if not isinstance(arch, dict):
+                continue
+            try:
+                tl_val = float(arch.get("tl_amount", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if tl_val > 0:
+                archived_debt_paid_tl += tl_val
+        archived_debt_paid_tl = round(archived_debt_paid_tl, 2)
 
     aidat_unpaid_total = round(sum(float(a.get("amount", 0)) for a in raw_aidat if a.get("status") != "paid"), 2)
     aidat_unpaid_count = sum(1 for a in raw_aidat if a.get("status") != "paid")
@@ -562,7 +613,10 @@ def compute_summary(
         }
     else:
         total_inflow = round(opening_balance + total_income, 2)
-        total_cash_outflow = round(total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl, 2)
+        total_cash_outflow = round(
+            total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
+            2,
+        )
         wallet_balance = round(total_inflow - total_cash_outflow, 2)
         wallet_payload = {
             "opening_balance": round(opening_balance, 2),

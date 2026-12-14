@@ -20,7 +20,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from accounting import compute_summary, format_month_label, get_15_to_14_cycle, is_shared_visible_expense
+from accounting import (
+    compute_hand_debt_paid_tl,
+    compute_summary,
+    format_month_label,
+    get_15_to_14_cycle,
+    is_shared_visible_expense,
+)
 from pdf_parser import (
     extract_text_from_image,
     extract_text_from_pdf,
@@ -318,6 +324,7 @@ class DebtPaymentInput(BaseModel):
     amount: float = Field(gt=0)
     date: Optional[str] = None
     notes: str = ""
+    tl_amount: Optional[float] = Field(default=None, ge=0)
 
 
 class HandDebtCreate(BaseModel):
@@ -1088,7 +1095,19 @@ def delete_credit_card(card_id: str, user_id: str = Depends(get_current_user_id)
     _require_user_1(user_id, "Kredi kartı silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
-        _remove_by_id(ledger, "credit_cards", card_id, "Kredi kartı kaydı bulunamadı.")
+        removed = _remove_by_id(ledger, "credit_cards", card_id, "Kredi kartı kaydı bulunamadı.")
+        paid_tl = round(max(0.0, float(removed.get("paid_amount", 0) or 0)), 2)
+        if paid_tl > 0:
+            ledger.setdefault("archived_debt_payments", []).append({
+                "id": f"adp_{uuid.uuid4().hex[:8]}",
+                "source_type": "credit_card",
+                "source_id": removed.get("id", card_id),
+                "label": removed.get("card_name") or removed.get("bank_name") or "",
+                "asset_type": "TRY",
+                "paid_amount": paid_tl,
+                "tl_amount": paid_tl,
+                "deleted_at": datetime.now().isoformat(),
+            })
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
@@ -1131,11 +1150,32 @@ def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depend
             if hd.get("id") == debt_id:
                 hd["paid_amount"] = round(float(hd.get("paid_amount", 0)) + payment.amount, 4)
                 hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount", 0)) - hd["paid_amount"], 4))
-                hd.setdefault("payments", []).insert(0, {
+                asset = hd.get("asset_type", "TRY")
+                payment_entry: Dict[str, Any] = {
                     "date": payment.date or datetime.now().strftime("%Y-%m-%d"),
                     "amount": round(payment.amount, 4),
                     "notes": payment.notes,
-                })
+                }
+                if asset == "TRY":
+                    payment_entry["tl_amount"] = round(
+                        float(payment.tl_amount) if payment.tl_amount is not None else float(payment.amount),
+                        2,
+                    )
+                elif payment.tl_amount is not None:
+                    payment_entry["tl_amount"] = round(float(payment.tl_amount), 2)
+                    if payment.amount > 0:
+                        payment_entry["unit_rate_tl"] = round(float(payment.tl_amount) / float(payment.amount), 4)
+                else:
+                    prices = ledger.get("settings", {}).get("gold_prices", {}) or {}
+                    raw_rate = prices.get(asset)
+                    try:
+                        unit_rate = float(raw_rate) if raw_rate is not None else 0.0
+                    except (TypeError, ValueError):
+                        unit_rate = 0.0
+                    if unit_rate > 0:
+                        payment_entry["tl_amount"] = round(float(payment.amount) * unit_rate, 2)
+                        payment_entry["unit_rate_tl"] = round(unit_rate, 4)
+                hd.setdefault("payments", []).insert(0, payment_entry)
                 save_ledger(ledger)
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": hd, "summary": summary}
@@ -1159,7 +1199,19 @@ def delete_hand_debt(debt_id: str, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Elden borç silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
-        _remove_by_id(ledger, "hand_debts", debt_id, "Elden borç kaydı bulunamadı.")
+        removed = _remove_by_id(ledger, "hand_debts", debt_id, "Elden borç kaydı bulunamadı.")
+        paid_tl = compute_hand_debt_paid_tl(removed)
+        if paid_tl > 0:
+            ledger.setdefault("archived_debt_payments", []).append({
+                "id": f"adp_{uuid.uuid4().hex[:8]}",
+                "source_type": "hand_debt",
+                "source_id": removed.get("id", debt_id),
+                "label": removed.get("creditor") or "",
+                "asset_type": removed.get("asset_type", "TRY"),
+                "paid_amount": round(float(removed.get("paid_amount", 0) or 0), 4),
+                "tl_amount": paid_tl,
+                "deleted_at": datetime.now().isoformat(),
+            })
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
