@@ -79,7 +79,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.22"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.23"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
@@ -98,6 +98,6 @@ jobs:
         with:
           name: "Defterdar ${{ github.ref_name }}"
           body: |
-            Fiş okuma düzeltmesi: hatalı tarih ve mağaza adı ayıklanır, emin olunmayan bilgiler kaydetmeden önce uyarı olarak gösterilir. Üstüne kurulur.
+            Borç ve kart hesabı düzeltmesi; internet yokken girilen kayıtlar artık daha güvenli saklanır. Üstüne kurulur.
           files: defterdar-*.apk
           make_latest: true
