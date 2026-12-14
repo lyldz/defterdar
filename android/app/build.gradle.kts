@@ -11,8 +11,8 @@ android {
     applicationId = "com.defterdar.app"
     minSdk = 24
     targetSdk = 35
-    versionCode = 10121
-    versionName = "101.21"
+    versionCode = 10122
+    versionName = "101.22"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
