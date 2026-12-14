@@ -40,12 +40,25 @@ fun isValidIsoDate(raw: String): Boolean {
     }
 }
 
+fun isReasonableReceiptDate(raw: String, refDateIso: String = todayIso()): Boolean {
+    val clean = raw.trim()
+    if (!isValidIsoDate(clean)) return false
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+    val parsed = try { fmt.parse(clean) } catch (_: Exception) { null } ?: return false
+    val refDate = try { fmt.parse(refDateIso.trim()) } catch (_: Exception) { null } ?: Date()
+    val maxCal = Calendar.getInstance().apply {
+        time = refDate
+        add(Calendar.DAY_OF_YEAR, 1)
+    }
+    if (parsed.after(maxCal.time)) return false
+    val minYear = Calendar.getInstance().apply { time = refDate }.get(Calendar.YEAR) - 5
+    val parsedYear = clean.substring(0, 4).toIntOrNull() ?: return false
+    return parsedYear >= minYear
+}
+
 fun sanitizeReceiptDate(raw: String, fallback: String = todayIso()): String {
     val clean = raw.trim()
-    if (!isValidIsoDate(clean)) return fallback
-    val year = clean.substring(0, 4).toIntOrNull() ?: return fallback
-    val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-    return if (year in (currentYear - 5)..(currentYear + 1)) clean else fallback
+    return if (isReasonableReceiptDate(clean, refDateIso = fallback)) clean else fallback
 }
 
 fun isValidYearMonth(raw: String): Boolean = yearMonthRegex.matches(raw.trim())
