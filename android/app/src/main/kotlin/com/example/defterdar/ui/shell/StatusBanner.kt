@@ -37,7 +37,9 @@ fun StatusBanner(
     updateStatus: UpdaterStatus,
     onRetry: () -> Unit,
     onFlushOutbox: () -> Unit,
-    onOpenUpdate: () -> Unit
+    onOpenUpdate: () -> Unit,
+    outboxWarning: String? = null,
+    onDismissOutboxWarning: () -> Unit = {}
 ) {
     val updatePhase = updateStatus.phase
     val showUpdateBanner = availableUpdate != null && updatePhase in listOf(
@@ -56,6 +58,16 @@ fun StatusBanner(
                 bgColor = DefterdarColors.DangerSoft,
                 fgColor = DefterdarColors.DangerDark,
                 onAction = onRetry
+            )
+        }
+
+        outboxWarning != null -> {
+            BannerRow(
+                text = outboxWarning,
+                actionLabel = "Tamam",
+                bgColor = DefterdarColors.DangerSoft,
+                fgColor = DefterdarColors.DangerDark,
+                onAction = onDismissOutboxWarning
             )
         }
 

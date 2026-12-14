@@ -247,7 +247,9 @@ fun DefterdarApp(
                 updateStatus = ui.updateStatus,
                 onRetry = { vm.refreshLedger() },
                 onFlushOutbox = { vm.flushOutboxNow { showFeedback(it) } },
-                onOpenUpdate = { showUpdateSheet = true }
+                onOpenUpdate = { showUpdateSheet = true },
+                outboxWarning = ui.outboxWarning,
+                onDismissOutboxWarning = { vm.dismissOutboxWarning() }
             )
 
             Box(modifier = Modifier.fillMaxSize()) {
