@@ -50,6 +50,7 @@ data class DefterdarUiState(
     val isOfflinePreview: Boolean = false,
     val offlineCachedAtMs: Long = 0L,
     val pendingOutboxCount: Int = 0,
+    val outboxWarning: String? = null,
     val updateStatus: UpdaterStatus = UpdaterStatus()
 ) {
     val availableUpdate: AppReleaseInfo?
@@ -75,11 +76,21 @@ class DefterdarViewModel : ViewModel() {
         }
     }
 
+    fun dismissOutboxWarning() {
+        _uiState.update { it.copy(outboxWarning = null) }
+    }
+
     fun refreshOutboxCount() {
         val ctx = appContext ?: return
         viewModelScope.launch {
             val cnt = OfflineOutbox.count(ctx)
-            _uiState.update { it.copy(pendingOutboxCount = cnt) }
+            val warning = OfflineOutbox.consumeCorruptWarning(ctx)
+            _uiState.update {
+                it.copy(
+                    pendingOutboxCount = cnt,
+                    outboxWarning = warning ?: it.outboxWarning
+                )
+            }
         }
     }
 
@@ -87,10 +98,18 @@ class DefterdarViewModel : ViewModel() {
         val ctx = appContext ?: return
         viewModelScope.launch {
             val (sent, remaining) = OfflineOutbox.flush(ctx)
-            _uiState.update { it.copy(pendingOutboxCount = remaining) }
+            val warning = OfflineOutbox.consumeCorruptWarning(ctx)
+            _uiState.update {
+                it.copy(
+                    pendingOutboxCount = remaining,
+                    outboxWarning = warning ?: it.outboxWarning
+                )
+            }
             if (sent > 0) {
                 onMessage("$sent çevrimdışı harcama sunucuya aktarıldı.")
                 refreshLedger()
+            } else if (warning != null) {
+                onMessage(warning)
             } else if (remaining > 0) {
                 onMessage("Sunucuya ulaşılamadı; $remaining kayıt kuyrukta bekliyor.")
             }
@@ -456,7 +475,13 @@ class DefterdarViewModel : ViewModel() {
             val ctxBefore = appContext
             if (ctxBefore != null && _uiState.value.pendingOutboxCount > 0) {
                 val (_, rem) = OfflineOutbox.flush(ctxBefore)
-                _uiState.update { it.copy(pendingOutboxCount = rem) }
+                val warning = OfflineOutbox.consumeCorruptWarning(ctxBefore)
+                _uiState.update {
+                    it.copy(
+                        pendingOutboxCount = rem,
+                        outboxWarning = warning ?: it.outboxWarning
+                    )
+                }
             }
             val res = DefterdarApi.fetchLedger(cycleStart)
             res.onSuccess { snap ->

@@ -233,6 +233,7 @@ data class LedgerSnapshot(
     val user1Name: String = "1. Kullanıcı",
     val user2Name: String = "2. Kullanıcı",
     val user2Enabled: Boolean = false,
+    val viewerUserId: String = "user_1",
     val goals: List<GoalItem> = emptyList()
 )
 
@@ -276,6 +277,8 @@ object DefterdarApi {
     var baseUrl: String = "http://100.110.62.3:8765"
     @Volatile
     var lastRawLedgerJson: String? = null
+    @Volatile
+    var currentUserId: String = "user_1"
 
     private val cookieManager = CookieManager(null, CookiePolicy.ACCEPT_ALL).also {
         CookieHandler.setDefault(it)
@@ -316,6 +319,8 @@ object DefterdarApi {
             val (code, text) = request("GET", "/api/auth/status")
             if (code !in 200..299) return@withContext Result.failure(Exception("Durum alınamadı ($code)"))
             val obj = JSONObject(text)
+            val uid = obj.optString("user_id", "")
+            if (uid.isNotBlank()) currentUserId = uid
             Result.success(
                 AuthStatus(
                     authenticated = obj.optBoolean("authenticated", false),
@@ -335,6 +340,8 @@ object DefterdarApi {
             val (code, text) = request("POST", "/api/auth/login", JSONObject().put("pin", pin))
             if (code == 200) {
                 val obj = JSONObject(text)
+                val uid = obj.optString("user_id", "")
+                if (uid.isNotBlank()) currentUserId = uid
                 Result.success(obj.optString("name", "Kullanıcı"))
             } else {
                 Result.failure(Exception("Hatalı PIN kodu!"))
@@ -654,6 +661,9 @@ object DefterdarApi {
                 }
             }
 
+            val viewerUid = s.optString("viewer_user_id", "user_1").ifBlank { "user_1" }
+            currentUserId = viewerUid
+
             return LedgerSnapshot(
                 cycleStart = s.optString("cycle_start", ""),
                 cycleEnd = s.optString("cycle_end", ""),
@@ -729,6 +739,7 @@ object DefterdarApi {
                 user1Name = u1Name,
                 user2Name = u2Name,
                 user2Enabled = u2Enabled,
+                viewerUserId = viewerUid,
                 goals = goalsList
             )
     }
@@ -823,10 +834,11 @@ object DefterdarApi {
         paymentMethod: String,
         isTasOcagi: Boolean,
         notes: String = "",
-        cardId: String = ""
+        cardId: String = "",
+        paidBy: String? = null
     ): Boolean = addExpenseWithResult(
         date, merchant, itemName, category, amount, scope,
-        paymentMethod, isTasOcagi, notes, cardId
+        paymentMethod, isTasOcagi, notes, cardId, paidBy = paidBy
     ) is ExpenseAddResult.Saved
 
     suspend fun addExpenseWithResult(
@@ -840,7 +852,8 @@ object DefterdarApi {
         isTasOcagi: Boolean,
         notes: String = "",
         cardId: String = "",
-        clientRequestId: String = UUID.randomUUID().toString()
+        clientRequestId: String = UUID.randomUUID().toString(),
+        paidBy: String? = null
     ): ExpenseAddResult = withContext(Dispatchers.IO) {
         try {
             val body = JSONObject()
@@ -857,6 +870,9 @@ object DefterdarApi {
                 .put("notes", notes)
                 .put("card_id", cardId)
                 .put("client_request_id", clientRequestId)
+            if (!paidBy.isNullOrBlank()) {
+                body.put("paid_by", paidBy)
+            }
             val (code, response) = request("POST", "/api/expenses", body)
             val message = extractErrorDetail(code, response, "Harcama kaydedilemedi (HTTP $code).")
             when {

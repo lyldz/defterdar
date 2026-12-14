@@ -110,6 +110,7 @@ fun ExpenseAddForm(
         val effectiveScope = if (draft.expenseIsSahsi) "sahsi" else "ortak"
         val effectivePayment = if (draft.expenseIsNakit) "Nakit / Banka Hesabı" else "Kredi Kartı"
         val effectiveCardId = if (draft.expenseIsNakit) "" else draft.expenseCardId
+        val effectivePaidBy = snapshot.viewerUserId.ifBlank { DefterdarApi.currentUserId }.ifBlank { "user_1" }
 
         saveScope.launch {
             draft.isSaving = true
@@ -125,7 +126,8 @@ fun ExpenseAddForm(
                 paymentMethod = effectivePayment,
                 isTasOcagi = draft.expenseIsTasOcagi,
                 cardId = effectiveCardId,
-                clientRequestId = requestId
+                clientRequestId = requestId,
+                paidBy = effectivePaidBy
             )
             when (result) {
                 ExpenseAddResult.Saved -> {
@@ -163,11 +165,18 @@ fun ExpenseAddForm(
                         scope = effectiveScope,
                         paymentMethod = effectivePayment,
                         isTasOcagi = draft.expenseIsTasOcagi,
-                        cardId = effectiveCardId
+                        cardId = effectiveCardId,
+                        paidBy = effectivePaidBy
                     )
+                    val corruptNotice = OfflineOutbox.consumeCorruptWarning(context)
                     draft.isSaving = false
                     draft.clearExpenseAfterSave()
-                    onSaved("Sunucuya ulaşılamadı; harcama çevrimdışı kuyruğa alındı.")
+                    val queuedMsg = if (corruptNotice != null) {
+                        "$corruptNotice Yeni harcama kuyruğa alındı."
+                    } else {
+                        "Sunucuya ulaşılamadı; harcama çevrimdışı kuyruğa alındı."
+                    }
+                    onSaved(queuedMsg)
                 }
 
                 is ExpenseAddResult.Rejected -> {
