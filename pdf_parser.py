@@ -267,23 +267,64 @@ def extract_text_from_image(
         return ""
 
 
-_MERCHANT_ADDR_WORD_RE = re.compile(
-    r"\b(?:mh|mah|mahalle|mahallesi|cd|cad|cadde|caddesi|sk|sok|sokak|sokagi|"
-    r"blv|bulvar|bulvari|apt|kat|daire|blok|sitesi|no|tel|fax|faks|vd|vkn|tckn|"
-    r"mersis|vergi|sicil|fatura|arsiv|earsiv|tarih|saat|kasa|kasiyer|sube|toplam|"
-    r"kdv|topkdv|fis|eku|zno|tesekkur|hosgeldiniz|www|http|com|tr)\b"
+_STRICT_HEADER_METADATA_WORD_RE = re.compile(
+    r"\b(?:mh|mah|mahallesi|cd|cad|caddesi|sk|sok|sokagi|blv|bulvari|apt|sitesi|"
+    r"no|tel|fax|faks|vd|vkn|tckn|mersis|vergi|sicil|fatura|arsiv|earsiv|tarih|"
+    r"kasiyer|sube|toplam|kdv|topkdv|fis|eku|zno|tesekkur|hosgeldiniz|www|http|com)\b"
+)
+_BARE_ADDR_NOUN_RE = re.compile(r"\b(?:mahalle|cadde|sokak|bulvar|kat|daire|blok|saat)\b")
+_EXPLICIT_METADATA_PHRASES = (
+    "bilgi fisi",
+    "iyi gunler",
+    "mali degeri",
+    "e-arsiv",
+    "vergi dairesi",
+    "fis no",
+    "z no",
+    "eku no",
+    "ticaret sicil",
+    "tesekkur ederiz",
+    "hosgeldiniz",
+)
+_ITEM_STRONG_ADDR_RE = re.compile(
+    r"\b(?:mh|mah|mahalle|mahallesi|cad|cadde|caddesi|sk|sok|sokak|sokagi|blv|bulvar|bulvari)\b"
+)
+_ITEM_ANY_ADDR_RE = re.compile(
+    r"\b(?:mh|mah|mahalle|mahallesi|cad|cadde|caddesi|sk|sok|sokak|sokagi|blv|bulvar|bulvari|apt|kat|daire|blok|sitesi|no)\b"
+)
+_ITEM_SUSPICIOUS_ADDR_RE = re.compile(
+    r"\b(?:mh|mah|cad|cd|sk|sok|blv|apt|sitesi|vd|fax|faks|sube)\b"
 )
 _MERCHANT_ALLOWED_SHORT_TOKENS = {"a.s", "as", "ve", "tic", "san", "ltd", "sti", "ins", "gid", "pet"}
 
 
 def _is_address_or_metadata_line(line: str) -> bool:
+    """Detects address or receipt-header metadata lines when scanning for merchant names."""
     fold = _ascii_fold_tr(line)
-    if _MERCHANT_ADDR_WORD_RE.search(fold):
+    if _STRICT_HEADER_METADATA_WORD_RE.search(fold):
         return True
-    if any(k in fold for k in ("bilgi fisi", "iyi gunler", "mali degeri", "e-arsiv", "vergi dairesi", "fis no", "z no")):
+    if any(k in fold for k in _EXPLICIT_METADATA_PHRASES):
         return True
-    # Trailing comma like "Fatih Mh," or "Kadıköy," is almost always an address fragment
+    # Trailing comma like "Örnek Mh," or "Merkez," is almost always an address fragment
     if line.rstrip().endswith(","):
+        return True
+    # Bare nouns (e.g. "bulvar", "cadde", "saat") can be real merchant names like "CADDE KAFE"
+    # unless paired with digits/colons/commas or multiple address nouns.
+    bare_hits = _BARE_ADDR_NOUN_RE.findall(fold)
+    if bare_hits and (len(bare_hits) >= 2 or any(ch.isdigit() or ch in ":," for ch in line)):
+        return True
+    return False
+
+
+def _is_explicit_item_metadata_line(clean_name: str) -> bool:
+    """Returns True only when a priced line is unmistakably receipt metadata or a full address, never a product."""
+    fold = _ascii_fold_tr(clean_name)
+    if any(k in fold for k in _EXPLICIT_METADATA_PHRASES):
+        return True
+    if re.search(r"\b(?:mersis|vkn|tckn|www|http|https)\b", fold):
+        return True
+    # Require a street/neighborhood marker plus at least one additional address token (e.g. "ÖRNEK MH. ÇINAR CAD. NO:12")
+    if _ITEM_STRONG_ADDR_RE.search(fold) and len(set(_ITEM_ANY_ADDR_RE.findall(fold))) >= 2:
         return True
     return False
 
@@ -291,15 +332,23 @@ def _is_address_or_metadata_line(line: str) -> bool:
 def _is_plausible_merchant_line(line: str) -> bool:
     """Returns True only if a receipt header line looks like a real merchant name, not an address or OCR noise."""
     cleaned = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+|[\s|!•·.:;'\"`~#*_\-]+$", "", line).strip()
-    if not cleaned or len(cleaned) < 4:
+    if not cleaned:
         return False
-    if any(ch.isdigit() for ch in cleaned):
+    is_short_upper_brand = len(cleaned) == 3 and cleaned.isalpha() and cleaned.isupper()
+    if len(cleaned) < 4 and not is_short_upper_brand:
+        return False
+    # Reject dates, times, phones, tax IDs, and lines containing decimal prices
+    if re.search(r"\d{2}[./:-]\d{2}", cleaned) or re.search(r"\d+[.,]\d{2}\b", cleaned):
         return False
     if _is_address_or_metadata_line(cleaned):
         return False
     non_space = [ch for ch in cleaned if not ch.isspace()]
     alpha_count = sum(1 for ch in non_space if ch.isalpha())
-    if alpha_count < 4 or (alpha_count / max(len(non_space), 1)) < 0.72:
+    digit_count = sum(1 for ch in non_space if ch.isdigit())
+    if digit_count >= 5 or (digit_count / max(len(non_space), 1)) > 0.4:
+        return False
+    min_alpha = 3 if is_short_upper_brand else 4
+    if alpha_count < min_alpha or ((alpha_count + digit_count) / max(len(non_space), 1)) < 0.72:
         return False
     # Reject short all-lowercase fragments like "asi", "ir", "ao"
     if len(cleaned) <= 5 and cleaned.islower():
@@ -309,8 +358,9 @@ def _is_plausible_merchant_line(line: str) -> bool:
         tiny_noise = 0
         for tok in tokens:
             tok_letters = "".join(ch for ch in tok if ch.isalpha())
+            tok_digits = sum(1 for ch in tok if ch.isdigit())
             tok_fold = _ascii_fold_tr(tok_letters)
-            if len(tok_letters) <= 2 and tok_fold not in _MERCHANT_ALLOWED_SHORT_TOKENS:
+            if tok_digits == 0 and len(tok_letters) <= 2 and tok_fold not in _MERCHANT_ALLOWED_SHORT_TOKENS:
                 tiny_noise += 1
         if tiny_noise / len(tokens) >= 0.5:
             return False
@@ -318,8 +368,8 @@ def _is_plausible_merchant_line(line: str) -> bool:
 
 
 def _is_garbage_item_name(raw_name: str, clean_name: str) -> bool:
-    """Detects OCR garbage fragments (e.g. 'OMRE p (c) ei', 'asi', address lines) that are not real products."""
-    if not clean_name or len(clean_name) < 3:
+    """Detects unmistakable OCR garbage or explicit metadata lines that are not real products."""
+    if not clean_name or len(clean_name) < 2:
         return True
     alpha_count = sum(1 for ch in clean_name if ch.isalpha())
     if alpha_count < 2:
@@ -327,11 +377,11 @@ def _is_garbage_item_name(raw_name: str, clean_name: str) -> bool:
     # Short all-lowercase tokens like "asi", "ir", "ao"
     if len(clean_name) <= 3 and clean_name.islower():
         return True
-    if _is_address_or_metadata_line(clean_name):
+    if _is_explicit_item_metadata_line(clean_name):
         return True
     non_space = [ch for ch in clean_name if not ch.isspace()]
     alnum_count = sum(1 for ch in non_space if ch.isalnum())
-    if (alnum_count / max(len(non_space), 1)) < 0.55:
+    if (alnum_count / max(len(non_space), 1)) < 0.40:
         return True
     # Check raw tokens for severe multi-token lowercase/parenthesized OCR noise like "OMRE p (c) ei"
     raw_tokens = raw_name.strip().split()
@@ -350,7 +400,7 @@ def _is_garbage_item_name(raw_name: str, clean_name: str) -> bool:
     return False
 
 
-def _clean_item_name(raw_name: str) -> str:
+def _clean_item_name(raw_name: str, strip_unprefixed_tax_codes: bool = True) -> str:
     """Strips OCR column artifacts, tax-rate misreads (401/420/%01), and stray trailing symbols."""
     name = re.sub(r"^[\s|!•·.,:;'\"`~#*_\-]+", "", raw_name).strip()
     # A vertical pipe after product text is almost always a fold/column artifact (e.g. "COLGATE... | ao (c)")
@@ -358,8 +408,8 @@ def _clean_item_name(raw_name: str) -> str:
         before_pipe = name.split("|", 1)[0].strip()
         if sum(1 for ch in before_pipe if ch.isalpha()) >= 3:
             name = before_pipe
-    # Remove stray parenthesized single-char OCR artifacts like "(c)", "(r)"
-    name = re.sub(r"\s*\(\s*[A-Za-z0-9]\s*\)", "", name)
+    # Remove stray lowercase copyright/trademark OCR artifacts like "(c)", "(r)" while keeping sizes like "(L)"
+    name = re.sub(r"\s*\(\s*[cr]\s*\)", "", name)
     name = name.replace("©", "").replace("®", "")
 
     prev = None
@@ -367,23 +417,39 @@ def _clean_item_name(raw_name: str) -> str:
         prev = name
         # Trailing punctuation and OCR artifacts
         name = re.sub(r"[\s.,;:!?|~`\"'“”‘’_*#-]+$", "", name).strip()
-        # Trailing tax codes or OCR misreads (%01, *01, #1, 401, 420, K01, etc.)
+        # Trailing explicitly-prefixed tax codes (%01, *01, #1, “20, etc.)
         name = re.sub(
-            r'\s+(?:[*%#"\'“”‘’](?:0?1|0?8|10|18|20|401|408|410|418|420)[.,]?|%\d{1,2}\.?|401|408|410|418|420|K0?1|K0?8|K10|K20)$',
+            r'\s+(?:[*%#"\'“”‘’](?:0?1|0?8|10|18|20|401|408|410|418|420)[.,]?|%\d{1,2}\.?)$',
             "",
             name,
             flags=re.IGNORECASE,
         ).strip()
-        # Trailing stray single-letter OCR noise (e.g. "O" in "401 O,")
-        name = re.sub(r"\s+[OoaeicpI]\s*$", "", name).strip()
+        if strip_unprefixed_tax_codes:
+            # Only strip bare 401/420/K01 or stray single-letter noise when no explicit %XX tax rate was already parsed
+            name = re.sub(
+                r"\s+(?:401|408|410|418|420|K0?1|K0?8|K10|K20)$",
+                "",
+                name,
+                flags=re.IGNORECASE,
+            ).strip()
+            name = re.sub(r"\s+[OoaeicpI]\s*$", "", name).strip()
 
-    name = re.sub(r"^[\d#*-]+\s+", "", name).strip()
+    # Strip leading barcodes (7+ digits) or stray symbols, but preserve real quantities/weights like "500 GR" or "3 LÜ"
+    name = re.sub(r"^(?:\d{7,}|[#*_-]+)\s+", "", name).strip()
     name = re.sub(r"\s{2,}", " ", name)
     return name
 
 
 def _looks_garbled_item_name(name: str) -> bool:
-    """Flags noisy product names (e.g. long mashed alphanumeric tokens) so the user can review before saving."""
+    """Flags noisy or suspicious priced item names so the user can review before saving."""
+    non_space = [ch for ch in name if not ch.isspace()]
+    if non_space:
+        alnum_count = sum(1 for ch in non_space if ch.isalnum())
+        if (alnum_count / len(non_space)) < 0.55:
+            return True
+    fold = _ascii_fold_tr(name)
+    if _ITEM_SUSPICIOUS_ADDR_RE.search(fold):
+        return True
     tokens = name.split()
     for tok in tokens:
         if len(tok) >= 14 and any(ch.isdigit() for ch in tok) and any(ch.isalpha() for ch in tok):
@@ -495,7 +561,7 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
 
     # Pattern 2: Receipt line item with optional tax rate (%01, %1., %20 or OCR misread 401, 420) and trailing price:
     item_price_pattern = re.compile(
-        r'^(.+?)\s+(?:(?:%\d{1,2}\.?|401|408|410|420|\*1[.,]|tl,)\s+)?([*xX"“”\'‘’«»~-]?(?:\d{1,3}(?:[.,]\d{3})+|\d{1,5})[.,]\d{2})\s*(?:TL|₺|[*|])?\s*$',
+        r'^(.+?)\s+(?:(%\d{1,2}\.?|401|408|410|420|\*1[.,]|tl,)\s+)?([*xX"“”\'‘’«»~-]?(?:\d{1,3}(?:[.,]\d{3})+|\d{1,5})[.,]\d{2})\s*(?:TL|₺|[*|])?\s*$',
         re.IGNORECASE
     )
 
@@ -563,7 +629,8 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
         m_item = item_price_pattern.match(line)
         if m_item:
             raw_name = m_item.group(1).strip()
-            raw_price = m_item.group(2).strip().lstrip('xX*"“”\'‘’«»~')
+            has_explicit_tax = bool(m_item.group(2))
+            raw_price = m_item.group(3).strip().lstrip('xX*"“”\'‘’«»~')
 
             # Guard against quantity * unit-price lines that slipped past qty_line_pattern
             m_qprefix = qty_prefix_pattern.match(raw_name)
@@ -573,7 +640,7 @@ def parse_receipt_or_statement_text(raw_text: str, default_date: str = "") -> Di
                 continue
 
             # Clean leading OCR symbols, column pipes, trailing tax rate/misreads, and stray codes
-            clean_name = _clean_item_name(raw_name)
+            clean_name = _clean_item_name(raw_name, strip_unprefixed_tax_codes=not has_explicit_tax)
 
             if _is_garbage_item_name(raw_name, clean_name):
                 continue

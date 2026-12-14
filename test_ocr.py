@@ -216,8 +216,8 @@ class TestReceiptOcrParser(unittest.TestCase):
 
     def test_address_line_and_garbage_headers_not_selected_as_merchant(self):
         sample_addr_only = """
-        Fatih Mh,
-        Atatürk Cad. No:12
+        Örnek Mh,
+        Çınar Cad. No:12
         TARİH: 10.12.2026
         SÜT 1L %01 *35,00
         TOPLAM *35,00
@@ -225,12 +225,12 @@ class TestReceiptOcrParser(unittest.TestCase):
         res_addr = parse_receipt_or_statement_text(sample_addr_only, default_date="2026-12-13")
         self.assertEqual(res_addr["merchant"], "Genel Harcama / Fiş")
         self.assertTrue(res_addr["merchant_uncertain"])
-        self.assertNotIn("Fatih", res_addr["merchant"])
+        self.assertNotIn("Örnek", res_addr["merchant"])
 
         sample_garbage_headers = """
         OMRE p (c) ei
         asi
-        Fatih Mh,
+        Örnek Mh,
         EGE FIRIN VE PASTANE
         TARİH: 10.12.2026
         EKMEK %01 *20,00
@@ -253,7 +253,7 @@ class TestReceiptOcrParser(unittest.TestCase):
 
     def test_noisy_item_lines_cleaned_and_garbage_items_filtered(self):
         sample = """
-        Fatih Mh,
+        Örnek Mh,
         TARİH: 10.12.2026
         COLGATERSIZBSUS00. | ao (c) *93,00
         MBIR KSEL3XS 800 401 O, *45,00
@@ -316,6 +316,93 @@ class TestReceiptOcrParser(unittest.TestCase):
         self.assertEqual(norm.size, img.size)
         # Text stripe should remain significantly darker than background after shadow removal
         self.assertLess(norm.getpixel((60, 33)), norm.getpixel((60, 10)))
+
+    def test_product_names_containing_address_words_are_not_dropped(self):
+        sample = """
+        BİM BİRLEŞİK MAĞAZALAR A.Ş.
+        TARİH: 10.12.2026
+        KİT KAT ÇİKOLATA %01 *20,00
+        BLOK ÇİKOLATA %01 *20,00
+        SAAT PİLİ %01 *20,00
+        NO 5 FİLTRE KAHVE %01 *20,00
+        KASA DOMATES %01 *20,00
+        TEL ŞEHRİYE %01 *20,00
+        ÜÇLÜ FİŞ PRİZ %20 *20,00
+        TOPLAM *140,00
+        """
+        res = parse_receipt_or_statement_text(sample, default_date="2026-12-13")
+        names = [i["item_name"] for i in res["items"]]
+        self.assertEqual(
+            names,
+            [
+                "KİT KAT ÇİKOLATA",
+                "BLOK ÇİKOLATA",
+                "SAAT PİLİ",
+                "NO 5 FİLTRE KAHVE",
+                "KASA DOMATES",
+                "TEL ŞEHRİYE",
+                "ÜÇLÜ FİŞ PRİZ",
+            ],
+        )
+        self.assertAlmostEqual(res["total_amount"], 140.0, places=2)
+        self.assertTrue(all(not i.get("ocr_needs_review") for i in res["items"]))
+
+    def test_suspicious_priced_line_flagged_for_review_not_silently_dropped(self):
+        sample = """
+        ÖRNEK MARKET
+        TARİH: 10.12.2026
+        VERGİ DAİRESİ 123,00
+        ÖRNEK MH. ÇINAR CAD. NO:12 *10,00
+        APT AİDAT *100,00
+        SÜT 1L %01 *35,00
+        TOPLAM *135,00
+        """
+        res = parse_receipt_or_statement_text(sample, default_date="2026-12-13")
+        by_name = {i["item_name"]: i for i in res["items"]}
+        self.assertIn("SÜT 1L", by_name)
+        self.assertIn("APT AİDAT", by_name)
+        self.assertTrue(by_name["APT AİDAT"]["ocr_needs_review"])
+        self.assertFalse(by_name["SÜT 1L"]["ocr_needs_review"])
+        self.assertFalse(any("VERGİ" in n or "ÇINAR CAD" in n for n in by_name))
+        self.assertTrue(any("kontrol edin" in w.lower() for w in res["warnings"]))
+
+    def test_item_name_cleanup_preserves_real_numbers_and_suffixes(self):
+        sample = """
+        ÖRNEK MARKET
+        TARİH: 10.12.2026
+        500 GR PEYNİR %01 *120,00
+        3 LÜ ÇORAP %20 *75,00
+        PEYNİR 420 %01 *89,00
+        KAHVE K10 %01 *95,00
+        YUMURTA (L) %01 *90,00
+        KAHVE TİP I %01 *50,00
+        TOPLAM *519,00
+        """
+        res = parse_receipt_or_statement_text(sample, default_date="2026-12-13")
+        names = [i["item_name"] for i in res["items"]]
+        self.assertEqual(
+            names,
+            [
+                "500 GR PEYNİR",
+                "3 LÜ ÇORAP",
+                "PEYNİR 420",
+                "KAHVE K10",
+                "YUMURTA (L)",
+                "KAHVE TİP I",
+            ],
+        )
+
+    def test_real_merchant_names_with_common_words_or_digits_not_rejected(self):
+        for merchant in ("BULVAR PASTANE", "CADDE KAFE", "SAAT DÜNYASI", "365 MARKET", "KFC"):
+            sample = f"""
+            {merchant}
+            TARİH: 10.12.2026
+            EKMEK %01 *20,00
+            TOPLAM *20,00
+            """
+            res = parse_receipt_or_statement_text(sample, default_date="2026-12-13")
+            self.assertEqual(res["merchant"], merchant)
+            self.assertFalse(res["merchant_uncertain"])
 
 
 if __name__ == "__main__":
