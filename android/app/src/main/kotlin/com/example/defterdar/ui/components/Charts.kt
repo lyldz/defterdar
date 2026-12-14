@@ -22,17 +22,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.data.CategoryGroup
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.motion.rememberChartRevealProgress
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarType
 
 /** Dönem harcamasının ana gruplara dağılımı: halka grafik + ilk 5 grup lejantı. */
 @Composable
 fun CategoryDonutCard(groups: List<CategoryGroup>, privacyMode: Boolean, currency: String) {
     val parts = groups.filter { it.cycleTotal > 0.0 }.sortedByDescending { it.cycleTotal }
     val total = parts.sumOf { it.cycleTotal }
+    val reveal = rememberChartRevealProgress()
     DefterdarCard {
-        Text("Kategori Dağılımı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
-        Spacer(Modifier.height(12.dp))
+        Text("Kategori Dağılımı", style = DefterdarType.Title, color = DefterdarColors.InkPrimary)
+        Spacer(Modifier.height(DefterdarSpacing.Md))
         if (total <= 0.0) {
             Text("Bu dönemde henüz harcama yok.", fontSize = 13.sp, color = DefterdarColors.InkMuted)
         } else {
@@ -47,16 +51,18 @@ fun CategoryDonutCard(groups: List<CategoryGroup>, privacyMode: Boolean, currenc
                         val inset = stroke / 2
                         var start = -90f
                         parts.forEach { g ->
-                            val sweep = (g.cycleTotal / total * 360.0).toFloat()
-                            drawArc(
-                                color = parseHexColor(g.colorHex),
-                                startAngle = start,
-                                sweepAngle = (sweep - 1.5f).coerceAtLeast(0.5f),
-                                useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = Size(size.width - stroke, size.height - stroke),
-                                style = Stroke(width = stroke)
-                            )
+                            val sweep = (g.cycleTotal / total * 360.0).toFloat() * reveal
+                            if (sweep > 0.5f) {
+                                drawArc(
+                                    color = parseHexColor(g.colorHex),
+                                    startAngle = start,
+                                    sweepAngle = (sweep - 1.5f).coerceAtLeast(0.5f),
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = Size(size.width - stroke, size.height - stroke),
+                                    style = Stroke(width = stroke)
+                                )
+                            }
                             start += sweep
                         }
                     }
@@ -107,8 +113,9 @@ fun DailySpendCard(daily: List<Pair<String, Double>>, privacyMode: Boolean, curr
                 color = DefterdarColors.InkSecondary
             )
             Spacer(Modifier.height(10.dp))
-            val barColor = DefterdarColors.BrandNavy
-            val peakColor = DefterdarColors.Coral
+            val reveal = rememberChartRevealProgress()
+            val barColor = DefterdarColors.Accent
+            val peakColor = DefterdarColors.Danger
             Canvas(
                 Modifier
                     .fillMaxWidth()
@@ -119,7 +126,7 @@ fun DailySpendCard(daily: List<Pair<String, Double>>, privacyMode: Boolean, curr
                 val gap = 3.dp.toPx()
                 val w = ((size.width - gap * (n - 1)) / n).coerceAtLeast(2f)
                 daily.forEachIndexed { i, (_, v) ->
-                    val h = (v / max * size.height).toFloat().coerceAtLeast(2f)
+                    val h = ((v / max * size.height).toFloat() * reveal).coerceAtLeast(2f)
                     drawRoundRect(
                         color = if (v >= max) peakColor else barColor,
                         topLeft = Offset(i * (w + gap), size.height - h),

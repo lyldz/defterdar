@@ -22,15 +22,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class DefterdarTab {
+    OVERVIEW,
+    TRANSACTIONS,
+    PAYMENTS,
+    MORE
+}
+
 data class DefterdarUiState(
     val isCheckingAuth: Boolean = true,
     val isUnlocked: Boolean = false,
     val privacyMode: Boolean = false,
     val privacyInitialized: Boolean = false,
-    val activeTab: Int = 0, // 0=Bakiye, 1=Fişler, 2=+Ekle, 3=Faturalar, 4=Borçlar, 5=Ayarlar
+    val activeTab: DefterdarTab = DefterdarTab.OVERVIEW,
+    val transactionsSubTab: Int = 0, // 0=Giderler, 1=Analiz
+    val paymentsSubTab: Int = 0, // 0=Faturalar, 1=Borçlar
+    val moreSubTab: Int = 0, // 0=Planlama, 1=Raporlar, 2=Ayarlar
+    val isAddSheetOpen: Boolean = false,
     val selectedCycleStart: String? = null,
     val initialExpenseScopeFilter: String = "",
     val initialEntryMode: Int = 0,
+    val entryModeVersion: Int = 0,
     val snapshot: LedgerSnapshot = LedgerSnapshot(),
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -383,16 +395,48 @@ class DefterdarViewModel : ViewModel() {
         }
     }
 
-    fun selectTab(tabIndex: Int) {
-        _uiState.update { it.copy(activeTab = tabIndex) }
+    fun selectTab(tab: DefterdarTab) {
+        _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun selectTransactionsSubTab(subTab: Int) {
+        _uiState.update { it.copy(activeTab = DefterdarTab.TRANSACTIONS, transactionsSubTab = subTab.coerceIn(0, 2)) }
+    }
+
+    fun selectPaymentsSubTab(subTab: Int) {
+        _uiState.update { it.copy(activeTab = DefterdarTab.PAYMENTS, paymentsSubTab = subTab.coerceIn(0, 1)) }
+    }
+
+    fun selectMoreSubTab(subTab: Int) {
+        _uiState.update { it.copy(activeTab = DefterdarTab.MORE, moreSubTab = subTab.coerceIn(0, 2)) }
     }
 
     fun openExpensesWithScope(scope: String) {
-        _uiState.update { it.copy(activeTab = 1, initialExpenseScopeFilter = scope) }
+        _uiState.update {
+            it.copy(
+                activeTab = DefterdarTab.TRANSACTIONS,
+                transactionsSubTab = 0,
+                initialExpenseScopeFilter = scope
+            )
+        }
+    }
+
+    fun openAddSheet() {
+        _uiState.update { it.copy(isAddSheetOpen = true) }
     }
 
     fun openEntryWithMode(mode: Int) {
-        _uiState.update { it.copy(activeTab = 2, initialEntryMode = mode) }
+        _uiState.update {
+            it.copy(
+                isAddSheetOpen = true,
+                initialEntryMode = mode.coerceIn(0, 4),
+                entryModeVersion = it.entryModeVersion + 1
+            )
+        }
+    }
+
+    fun closeAddSheet() {
+        _uiState.update { it.copy(isAddSheetOpen = false) }
     }
 
     fun selectCycle(cycleStart: String?) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,11 +36,20 @@ import com.example.defterdar.R
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.ExpenseItem
 import com.example.defterdar.data.LedgerSnapshot
+import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.components.StatusPill
+import com.example.defterdar.ui.computeExpenseFilterSummary
+import com.example.defterdar.ui.formatExpenseFilterSummary
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.motion.SheetSpringEnter
+import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
+import com.example.defterdar.ui.theme.DefterdarCorners
+import com.example.defterdar.ui.theme.DefterdarSpacing
+import com.example.defterdar.ui.theme.DefterdarSurface
+import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.theme.moneyStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -83,12 +93,13 @@ fun ExpensesScreen(
     val cur = snapshot.settings.currency
     val scope = rememberCoroutineScope()
 
+    var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
     var scopeFilter by remember(initialScopeFilter) { mutableStateOf(initialScopeFilter) }
     var onlyWithPhoto by remember { mutableStateOf(false) }
-    var expandedReceipts by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    var detailBlock by remember { mutableStateOf<ExpenseGroupBlock?>(null) }
     var editingItem by remember { mutableStateOf<ExpenseItem?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<ExpenseItem?>(null) }
     var viewingPhotoFilename by remember { mutableStateOf<String?>(null) }
@@ -166,135 +177,187 @@ fun ExpensesScreen(
         }
     }
 
+    val selectedGroupName = remember(selectedGroupId, snapshot.groups) {
+        snapshot.groups.firstOrNull { it.id == selectedGroupId }?.name
+    }
+    val filterSummary = remember(
+        filtered,
+        scopeFilter,
+        selectedGroupName,
+        onlyWithPhoto,
+        snapshot.cycleStart,
+        snapshot.cycleEnd
+    ) {
+        computeExpenseFilterSummary(
+            items = filtered,
+            scopeFilter = scopeFilter,
+            selectedGroupName = selectedGroupName,
+            onlyWithPhoto = onlyWithPhoto,
+            cycleStart = snapshot.cycleStart,
+            cycleEnd = snapshot.cycleEnd
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DefterdarColors.CanvasBg)
     ) {
-        // Arama ve Sade Filtre Alanı
+        // Kompakt üst alan: arama ikonu + tek sıra filtreler
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(DefterdarColors.SurfaceCard)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = DefterdarSpacing.Sm, vertical = DefterdarSpacing.Xs),
+            verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Xs)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Ürün, market veya kategori ara...", fontSize = 13.sp, color = DefterdarColors.InkMuted) },
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_search),
-                        contentDescription = null,
-                        tint = DefterdarColors.InkMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_close),
-                                contentDescription = "Temizle",
-                                tint = DefterdarColors.InkSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = DefterdarColors.SurfaceSubtle,
-                    unfocusedContainerColor = DefterdarColors.SurfaceSubtle,
-                    focusedBorderColor = DefterdarColors.BrandNavy,
-                    unfocusedBorderColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Kapsam + Kategori filtre satırı
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Xs)
             ) {
-                val scopes = listOf("" to "Tümü (${filtered.size})", "ortak" to "Ortak Ev", "sahsi" to "Şahsi")
-                items(scopes) { (key, label) ->
-                    val isSel = scopeFilter == key
-                    FilterChip(
-                        selected = isSel,
-                        onClick = { scopeFilter = key },
-                        label = {
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DefterdarColors.BrandNavyDark,
-                            selectedLabelColor = Color.White
-                        )
+                IconButton(
+                    onClick = {
+                        if (searchExpanded) {
+                            searchExpanded = false
+                            searchQuery = ""
+                        } else {
+                            searchExpanded = true
+                        }
+                    },
+                    modifier = Modifier.size(DefterdarSurface.MinTouchTarget)
+                ) {
+                    Icon(
+                        painter = painterResource(id = if (searchExpanded) R.drawable.ic_close else R.drawable.ic_search),
+                        contentDescription = if (searchExpanded) "Aramayı Kapat" else "Ara",
+                        tint = if (searchExpanded || searchQuery.isNotEmpty()) DefterdarColors.Accent else DefterdarColors.InkSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                item {
-                    FilterChip(
-                        selected = onlyWithPhoto,
-                        onClick = { onlyWithPhoto = !onlyWithPhoto },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_photo),
-                                contentDescription = null,
-                                tint = if (onlyWithPhoto) Color.White else DefterdarColors.BrandNavy,
-                                modifier = Modifier.size(15.dp)
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val scopes = listOf("" to "Tümü", "ortak" to "Ortak Ev", "sahsi" to "Şahsi")
+                    items(scopes) { (key, label) ->
+                        val isSel = scopeFilter == key
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { scopeFilter = key },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = DefterdarType.Caption,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = DefterdarColors.Accent,
+                                selectedLabelColor = Color.White
                             )
-                        },
-                        label = {
-                            Text(
-                                text = "Fotoğraflı Fişler",
-                                fontSize = 12.sp,
-                                fontWeight = if (onlyWithPhoto) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DefterdarColors.BrandNavy,
-                            selectedLabelColor = Color.White
                         )
-                    )
-                }
+                    }
 
-                items(snapshot.groups, key = { it.id }) { grp ->
-                    val grpColor = parseHexColor(grp.colorHex)
-                    val isSel = selectedGroupId == grp.id
-                    FilterChip(
-                        selected = isSel,
-                        onClick = { selectedGroupId = if (isSel) null else grp.id },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSel) Color.White else grpColor)
+                    item {
+                        FilterChip(
+                            selected = onlyWithPhoto,
+                            onClick = { onlyWithPhoto = !onlyWithPhoto },
+                            label = {
+                                Text(
+                                    text = "Fotoğraflı",
+                                    style = DefterdarType.Caption,
+                                    fontWeight = if (onlyWithPhoto) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = DefterdarColors.Accent,
+                                selectedLabelColor = Color.White
                             )
-                        },
-                        label = {
-                            Text(
-                                text = grp.name,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = grpColor,
-                            selectedLabelColor = Color.White
                         )
-                    )
+                    }
+
+                    items(snapshot.groups, key = { it.id }) { grp ->
+                        val grpColor = parseHexColor(grp.colorHex)
+                        val isSel = selectedGroupId == grp.id
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { selectedGroupId = if (isSel) null else grp.id },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSel) Color.White else grpColor)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = grp.name,
+                                    style = DefterdarType.Caption,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = grpColor,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
                 }
             }
+
+            AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Ürün, market veya kategori ara...", style = DefterdarType.Caption, color = DefterdarColors.InkMuted) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_close),
+                                    contentDescription = "Temizle",
+                                    tint = DefterdarColors.InkSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = DefterdarCorners.CardShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = DefterdarColors.SurfaceSubtle,
+                        unfocusedContainerColor = DefterdarColors.SurfaceSubtle,
+                        focusedBorderColor = DefterdarColors.Accent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DefterdarSpacing.Sm, vertical = DefterdarSpacing.Xs)
+                )
+            }
         }
-        HorizontalDivider(color = DefterdarColors.BorderHairline)
+        HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
+
+        // Liste üstünde seçili filtre ve dönem toplamı
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DefterdarColors.SurfaceSubtle)
+                .padding(horizontal = DefterdarSpacing.Lg, vertical = DefterdarSpacing.Sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatExpenseFilterSummary(filterSummary, privacyMode, cur),
+                style = DefterdarType.AmountCaption,
+                color = DefterdarColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -305,32 +368,32 @@ fun ExpensesScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
+                        .padding(DefterdarSpacing.Xl),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
                     ) {
                         Text(
-                            text = if (searchQuery.isNotBlank() || scopeFilter.isNotEmpty() || selectedGroupId != null)
+                            text = if (searchQuery.isNotBlank() || scopeFilter.isNotEmpty() || selectedGroupId != null || onlyWithPhoto)
                                 "Filtreye uyan harcama bulunamadı"
                             else
                                 "Henüz harcama kaydı yok",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = DefterdarType.Title,
                             color = DefterdarColors.InkPrimary
                         )
                         Text(
                             text = "Kamerayla fiş çekebilir veya el ile hızlıca yeni harcama ekleyebilirsiniz.",
-                            fontSize = 13.sp,
+                            style = DefterdarType.Body,
                             color = DefterdarColors.InkSecondary
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(DefterdarSpacing.Xs))
                         Button(
                             onClick = onGoEntry,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark)
+                            shape = DefterdarCorners.CardShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
+                            modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
                         ) {
                             Text("Yeni Harcama Ekle", fontWeight = FontWeight.Bold)
                         }
@@ -338,114 +401,110 @@ fun ExpensesScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = DefterdarSpacing.Lg, vertical = DefterdarSpacing.Xs),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(blocks, key = { it.key }) { block ->
+                    itemsIndexed(blocks, key = { _, b -> b.key }) { blockIdx, block ->
                         if (block.isReceiptGroup) {
-                            val isExpanded = expandedReceipts.contains(block.key)
-                            DefterdarCard(
-                                onClick = {
-                                    expandedReceipts = if (isExpanded) expandedReceipts - block.key else expandedReceipts + block.key
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = block.merchant,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = DefterdarColors.InkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "${block.date} • ${block.items.size} kalem • ${block.paymentMethod}",
-                                            fontSize = 12.sp,
-                                            color = DefterdarColors.InkSecondary
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = formatMoney(block.total, privacyMode, cur),
-                                            style = moneyStyle(15, FontWeight.ExtraBold),
-                                            color = DefterdarColors.InkPrimary
-                                        )
-                                        Text(
-                                            text = if (isExpanded) "Gizle" else "Kalemleri Gör",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = DefterdarColors.BrandNavy
-                                        )
-                                    }
-                                }
-
-                                if (block.photoFilename.isNotBlank()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { viewingPhotoFilename = block.photoFilename },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(34.dp)
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.ic_photo),
-                                            contentDescription = null,
-                                            tint = DefterdarColors.BrandNavy,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Fiş Fotoğrafını Gör", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = isExpanded) {
-                                    Column(
-                                        modifier = Modifier.padding(top = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
-                                        block.items.forEachIndexed { idx, item ->
-                                            ExpenseItemRow(
-                                                item = item,
-                                                currency = cur,
-                                                privacyMode = privacyMode,
-                                                onEdit = { editingItem = item },
-                                                onToggleScope = { onToggleScope(item.id) },
-                                                onDelete = { requestDelete(item) }
-                                            )
-                                            if (idx < block.items.lastIndex) {
-                                                HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            val firstItem = block.items.first()
+                            CompactTransactionRow(
+                                category = firstItem.category.ifBlank { "Market" },
+                                badgeTitle = firstItem.itemName,
+                                merchant = block.merchant,
+                                title = "${block.merchant.ifBlank { "Fiş" }} · ${block.items.size} kalem",
+                                subtitle = "${block.date} · ${block.paymentMethod}",
+                                amountText = "−${formatMoney(block.total, privacyMode, cur)}",
+                                onClick = { detailBlock = block }
+                            )
                         } else {
                             val item = block.items.first()
-                            DefterdarCard(onClick = { editingItem = item }) {
-                                ExpenseItemRow(
-                                    item = item,
-                                    currency = cur,
-                                    privacyMode = privacyMode,
-                                    onEdit = { editingItem = item },
-                                    onToggleScope = { onToggleScope(item.id) },
-                                    onDelete = { requestDelete(item) },
-                                    onViewPhoto = if (item.receiptPhotoFilename.isNotBlank()) {
-                                        { viewingPhotoFilename = item.receiptPhotoFilename }
-                                    } else null
+                            val isSahsi = item.expenseScope == "sahsi"
+                            val titleText = item.itemName.ifBlank { item.category }
+                            val merchantText = item.merchant.ifBlank { item.merchantTag }
+                            val subText = buildString {
+                                append(item.date)
+                                append(" · ")
+                                append(if (isSahsi) "Şahsi" else "Ortak")
+                                if (merchantText.isNotBlank() && !merchantText.equals("Genel", ignoreCase = true) && !merchantText.equals(titleText, ignoreCase = true)) {
+                                    append(" · ")
+                                    append(merchantText)
+                                }
+                            }
+                            SwipeableTransactionRow(
+                                onEdit = { editingItem = item },
+                                onDelete = { requestDelete(item) }
+                            ) {
+                                CompactTransactionRow(
+                                    category = item.category,
+                                    badgeTitle = item.itemName,
+                                    merchant = merchantText,
+                                    title = titleText,
+                                    subtitle = subText,
+                                    amountText = "−${formatMoney(item.totalPrice, privacyMode, cur)}",
+                                    onClick = { detailBlock = block }
                                 )
                             }
+                        }
+                        if (blockIdx < blocks.lastIndex) {
+                            HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                         }
                     }
                 }
             }
+        }
+    }
+
+    // Satır Detay Paneli (tek harcama veya fiş grubu)
+    detailBlock?.let { blk ->
+        if (blk.isReceiptGroup) {
+            ReceiptDetailSheet(
+                block = blk,
+                currency = cur,
+                privacyMode = privacyMode,
+                onDismiss = { detailBlock = null },
+                onViewPhoto = { fname ->
+                    detailBlock = null
+                    viewingPhotoFilename = fname
+                },
+                onToggleScope = { id ->
+                    detailBlock = null
+                    onToggleScope(id)
+                },
+                onEdit = { item ->
+                    detailBlock = null
+                    editingItem = item
+                },
+                onDelete = { item ->
+                    detailBlock = null
+                    requestDelete(item)
+                }
+            )
+        } else {
+            val item = blk.items.first()
+            ExpenseDetailSheet(
+                item = item,
+                currency = cur,
+                privacyMode = privacyMode,
+                onDismiss = { detailBlock = null },
+                onViewPhoto = if (item.receiptPhotoFilename.isNotBlank()) {
+                    {
+                        detailBlock = null
+                        viewingPhotoFilename = item.receiptPhotoFilename
+                    }
+                } else null,
+                onToggleScope = {
+                    detailBlock = null
+                    onToggleScope(item.id)
+                },
+                onEdit = {
+                    detailBlock = null
+                    editingItem = item
+                },
+                onDelete = {
+                    detailBlock = null
+                    requestDelete(item)
+                }
+            )
         }
     }
 
@@ -513,132 +572,354 @@ fun ExpensesScreen(
 }
 
 @Composable
-private fun ExpenseItemRow(
-    item: ExpenseItem,
-    currency: String,
-    privacyMode: Boolean,
-    onEdit: () -> Unit,
-    onToggleScope: () -> Unit,
-    onDelete: () -> Unit,
-    onViewPhoto: (() -> Unit)? = null
+private fun CompactTransactionRow(
+    category: String,
+    badgeTitle: String = "",
+    merchant: String = "",
+    title: String,
+    subtitle: String,
+    amountText: String,
+    onClick: () -> Unit
 ) {
-    val isSahsi = item.expenseScope == "sahsi"
-    val grpColor = parseHexColor(item.groupColor)
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+            .clickable(onClick = onClick)
+            .padding(vertical = DefterdarSpacing.Md),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onEdit() },
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md),
+            modifier = Modifier.weight(1f)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(grpColor)
-                    )
-                    Text(
-                        text = item.itemName,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DefterdarColors.InkPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
+            CategoryBadge(
+                category = category,
+                title = badgeTitle.ifBlank { title },
+                merchant = merchant,
+                size = 36.dp
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${item.date} • ${item.merchant.ifBlank { item.merchantTag }} • ${item.category}",
-                    fontSize = 12.sp,
-                    color = DefterdarColors.InkSecondary,
+                    text = title,
+                    style = DefterdarType.Body,
+                    fontWeight = FontWeight.Medium,
+                    color = DefterdarColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = DefterdarType.Caption,
+                    color = DefterdarColors.InkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = formatMoney(item.totalPrice, privacyMode, currency),
-                style = moneyStyle(15, FontWeight.ExtraBold),
-                color = DefterdarColors.InkPrimary
-            )
         }
+        Spacer(Modifier.width(DefterdarSpacing.Sm))
+        Text(
+            text = amountText,
+            style = DefterdarType.AmountBody,
+            color = DefterdarColors.Expense,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpenseDetailSheet(
+    item: ExpenseItem,
+    currency: String,
+    privacyMode: Boolean,
+    onDismiss: () -> Unit,
+    onViewPhoto: (() -> Unit)?,
+    onToggleScope: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isSahsi = item.expenseScope == "sahsi"
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = DefterdarColors.SurfaceCard,
+        shape = DefterdarCorners.TopSheetShape
+    ) {
+        SheetSpringEnter {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = DefterdarSpacing.Lg)
+                    .padding(bottom = DefterdarSpacing.Xl),
+                verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
             ) {
-                Surface(
-                    onClick = { if (!item.lockScope) onToggleScope() },
-                    enabled = !item.lockScope,
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isSahsi) DefterdarColors.IndigoSoft else DefterdarColors.EmeraldSoft,
-                    border = BorderStroke(1.dp, if (isSahsi) DefterdarColors.IndigoBorder else DefterdarColors.EmeraldBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+                    ) {
+                        CategoryBadge(
+                            category = item.category,
+                            title = item.itemName,
+                            merchant = item.merchant.ifBlank { item.merchantTag },
+                            size = 40.dp
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.itemName.ifBlank { item.category },
+                                style = DefterdarType.Title,
+                                color = DefterdarColors.InkPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${item.date} · ${item.merchant.ifBlank { item.merchantTag }} · ${item.category}",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(DefterdarSpacing.Sm))
                     Text(
+                        text = "−${formatMoney(item.totalPrice, privacyMode, currency)}",
+                        style = DefterdarType.AmountTitle,
+                        color = DefterdarColors.Expense,
+                        softWrap = false
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)) {
+                    StatusPill(
                         text = when {
                             item.lockScope && isSahsi -> "Sabit Şahsi"
                             item.lockScope -> "Sabit Ortak"
-                            isSahsi -> "Şahsi ⇄"
-                            else -> "Ortak Ev ⇄"
+                            isSahsi -> "Şahsi"
+                            else -> "Ortak Ev"
                         },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        bgColor = DefterdarColors.AccentSoft,
+                        textColor = DefterdarColors.Accent
+                    )
+                    StatusPill(
+                        text = item.paymentMethod,
+                        bgColor = DefterdarColors.SurfaceSubtle,
+                        textColor = DefterdarColors.InkSecondary
                     )
                 }
 
                 if (onViewPhoto != null) {
-                    Surface(
+                    OutlinedButton(
                         onClick = onViewPhoto,
-                        shape = RoundedCornerShape(999.dp),
-                        color = DefterdarColors.BrandNavySoft
+                        shape = DefterdarCorners.CardShape,
+                        modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
+                    ) {
+                        Icon(painterResource(id = R.drawable.ic_photo), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(DefterdarSpacing.Sm))
+                        Text("Fiş Fotoğrafını Gör", style = DefterdarType.Body, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (!item.lockScope) {
+                    OutlinedButton(
+                        onClick = onToggleScope,
+                        shape = DefterdarCorners.CardShape,
+                        modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
                     ) {
                         Text(
-                            text = "Fişi Gör",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DefterdarColors.BrandNavy,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            text = if (isSahsi) "Ortak Ev Olarak Değiştir" else "Şahsi Olarak Değiştir",
+                            style = DefterdarType.Body,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.size(48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_edit),
-                        contentDescription = "Düzenle",
-                        tint = DefterdarColors.InkSecondary,
-                        modifier = Modifier.size(18.dp)
+                    Button(
+                        onClick = onEdit,
+                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
+                        shape = DefterdarCorners.CardShape,
+                        modifier = Modifier.weight(1f).height(DefterdarSurface.MinTouchTarget)
+                    ) {
+                        Text("Düzenle", style = DefterdarType.Body, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = DefterdarColors.Danger),
+                        shape = DefterdarCorners.CardShape,
+                        modifier = Modifier.weight(1f).height(DefterdarSurface.MinTouchTarget)
+                    ) {
+                        Text("Sil", style = DefterdarType.Body, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReceiptDetailSheet(
+    block: ExpenseGroupBlock,
+    currency: String,
+    privacyMode: Boolean,
+    onDismiss: () -> Unit,
+    onViewPhoto: (String) -> Unit,
+    onToggleScope: (String) -> Unit,
+    onEdit: (ExpenseItem) -> Unit,
+    onDelete: (ExpenseItem) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = DefterdarColors.SurfaceCard,
+        shape = DefterdarCorners.TopSheetShape
+    ) {
+        SheetSpringEnter {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = DefterdarSpacing.Lg)
+                    .padding(bottom = DefterdarSpacing.Xl),
+                verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+            ) {
+                val firstReceiptItem = block.items.firstOrNull()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Md)
+                    ) {
+                        CategoryBadge(
+                            category = firstReceiptItem?.category.orEmpty().ifBlank { "Market" },
+                            title = firstReceiptItem?.itemName.orEmpty(),
+                            merchant = block.merchant,
+                            size = 40.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = block.merchant.ifBlank { "Fiş" },
+                                style = DefterdarType.Title,
+                                color = DefterdarColors.InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${block.date} · ${block.items.size} kalem · ${block.paymentMethod}",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(DefterdarSpacing.Sm))
+                    Text(
+                        text = "−${formatMoney(block.total, privacyMode, currency)}",
+                        style = DefterdarType.AmountTitle,
+                        color = DefterdarColors.Expense,
+                        softWrap = false
                     )
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_trash),
-                        contentDescription = "Sil",
-                        tint = DefterdarColors.Coral,
-                        modifier = Modifier.size(18.dp)
-                    )
+
+                if (block.photoFilename.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = { onViewPhoto(block.photoFilename) },
+                        shape = DefterdarCorners.CardShape,
+                        modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
+                    ) {
+                        Icon(painterResource(id = R.drawable.ic_photo), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(DefterdarSpacing.Sm))
+                        Text("Fiş Fotoğrafını Gör", style = DefterdarType.Body, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
+
+                block.items.forEachIndexed { idx, item ->
+                    val isSahsi = item.expenseScope == "sahsi"
+                    Column(verticalArrangement = Arrangement.spacedBy(DefterdarSpacing.Xs)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm)
+                            ) {
+                                CategoryBadge(
+                                    category = item.category,
+                                    title = item.itemName,
+                                    merchant = item.merchant.ifBlank { block.merchant },
+                                    size = 30.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.itemName,
+                                        style = DefterdarType.BodyStrong,
+                                        color = DefterdarColors.InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.category} · ${if (isSahsi) "Şahsi" else "Ortak"}",
+                                        style = DefterdarType.Caption,
+                                        color = DefterdarColors.InkMuted
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(DefterdarSpacing.Sm))
+                            Text(
+                                text = "−${formatMoney(item.totalPrice, privacyMode, currency)}",
+                                style = DefterdarType.AmountBody,
+                                color = DefterdarColors.Expense,
+                                softWrap = false
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DefterdarSpacing.Sm, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!item.lockScope) {
+                                TextButton(
+                                    onClick = { onToggleScope(item.id) },
+                                    modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                                ) {
+                                    Text(if (isSahsi) "Ortak Yap" else "Şahsi Yap", style = DefterdarType.Caption, color = DefterdarColors.Accent)
+                                }
+                            }
+                            TextButton(
+                                onClick = { onEdit(item) },
+                                modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                            ) {
+                                Text("Düzenle", style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold, color = DefterdarColors.Accent)
+                            }
+                            TextButton(
+                                onClick = { onDelete(item) },
+                                modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
+                            ) {
+                                Text("Sil", style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold, color = DefterdarColors.Danger)
+                            }
+                        }
+                    }
+                    if (idx < block.items.lastIndex) {
+                        HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
+                    }
                 }
             }
         }
