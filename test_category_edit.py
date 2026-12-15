@@ -1,6 +1,7 @@
 """Issue #17: düzenlemede kullanıcının seçtiği kategori kazanır; eklemede otomatik kural çalışır."""
 import shutil
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -48,11 +49,14 @@ class CategoryEditTests(unittest.TestCase):
 
     def test_add_expense_is_idempotent_for_concurrent_retries(self):
         request_id = "offline-retry-123"
+        barrier = threading.Barrier(2)
+
+        def retry():
+            barrier.wait()
+            return self._add(client_request_id=request_id)
+
         with ThreadPoolExecutor(max_workers=2) as executor:
-            items = list(executor.map(
-                lambda _: self._add(client_request_id=request_id),
-                range(2),
-            ))
+            items = list(executor.map(lambda _: retry(), range(2)))
         self.assertEqual(items[0]["id"], items[1]["id"])
         self.assertEqual(len(storage.load_ledger()["expenses"]), 1)
 

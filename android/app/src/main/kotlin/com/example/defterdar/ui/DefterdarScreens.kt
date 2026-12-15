@@ -249,7 +249,9 @@ fun DefterdarApp(
                 onFlushOutbox = { vm.flushOutboxNow { showFeedback(it) } },
                 onOpenUpdate = { showUpdateSheet = true },
                 outboxWarning = ui.outboxWarning,
-                onDismissOutboxWarning = { vm.dismissOutboxWarning() }
+                onDismissOutboxWarning = { vm.dismissOutboxWarning() },
+                rejectedOutboxCount = ui.rejectedOutboxCount,
+                rejectedOutboxMessage = ui.rejectedOutboxMessage
             )
 
             Box(modifier = Modifier.fillMaxSize()) {
