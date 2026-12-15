@@ -50,6 +50,8 @@ data class DefterdarUiState(
     val isOfflinePreview: Boolean = false,
     val offlineCachedAtMs: Long = 0L,
     val pendingOutboxCount: Int = 0,
+    val rejectedOutboxCount: Int = 0,
+    val rejectedOutboxMessage: String? = null,
     val outboxWarning: String? = null,
     val updateStatus: UpdaterStatus = UpdaterStatus()
 ) {
@@ -84,10 +86,14 @@ class DefterdarViewModel : ViewModel() {
         val ctx = appContext ?: return
         viewModelScope.launch {
             val cnt = OfflineOutbox.count(ctx)
+            val rejected = OfflineOutbox.rejectedCount(ctx)
+            val rejectionMessage = OfflineOutbox.rejectedMessage(ctx)
             val warning = OfflineOutbox.consumeCorruptWarning(ctx)
             _uiState.update {
                 it.copy(
                     pendingOutboxCount = cnt,
+                    rejectedOutboxCount = rejected,
+                    rejectedOutboxMessage = rejectionMessage,
                     outboxWarning = warning ?: it.outboxWarning
                 )
             }
@@ -97,22 +103,33 @@ class DefterdarViewModel : ViewModel() {
     fun flushOutboxNow(onMessage: (String) -> Unit) {
         val ctx = appContext ?: return
         viewModelScope.launch {
-            val (sent, remaining) = OfflineOutbox.flush(ctx)
+            val result = OfflineOutbox.flush(ctx)
             val warning = OfflineOutbox.consumeCorruptWarning(ctx)
+            val rejectionMessage = result.rejectionMessage ?: OfflineOutbox.rejectedMessage(ctx)
             _uiState.update {
                 it.copy(
-                    pendingOutboxCount = remaining,
+                    pendingOutboxCount = result.retryableCount,
+                    rejectedOutboxCount = result.rejectedCount,
+                    rejectedOutboxMessage = rejectionMessage,
                     outboxWarning = warning ?: it.outboxWarning
                 )
             }
-            if (sent > 0) {
-                onMessage("$sent çevrimdışı harcama sunucuya aktarıldı.")
-                refreshLedger()
-            } else if (warning != null) {
-                onMessage(warning)
-            } else if (remaining > 0) {
-                onMessage("Sunucuya ulaşılamadı; $remaining kayıt kuyrukta bekliyor.")
+            if (result.sent > 0) refreshLedger()
+            val messages = mutableListOf<String>()
+            if (result.sent > 0) {
+                messages.add("${result.sent} çevrimdışı harcama sunucuya aktarıldı.")
             }
+            if (warning != null) {
+                messages.add(warning)
+            }
+            if (result.rejectionMessage != null) {
+                messages.add("Harcama kalıcı olarak reddedildi: ${result.rejectionMessage}. Kayıt cihazda korundu.")
+            } else if (result.sent == 0 && result.retryableCount > 0) {
+                messages.add("Sunucuya ulaşılamadı; ${result.retryableCount} kayıt yeniden denenecek.")
+            } else if (result.sent == 0 && result.rejectedCount > 0) {
+                messages.add("${result.rejectedCount} harcama kalıcı olarak reddedildi; uygulama bunları yeniden denemeyecek.")
+            }
+            if (messages.isNotEmpty()) onMessage(messages.joinToString(" "))
         }
     }
 
@@ -474,11 +491,14 @@ class DefterdarViewModel : ViewModel() {
             }
             val ctxBefore = appContext
             if (ctxBefore != null && _uiState.value.pendingOutboxCount > 0) {
-                val (_, rem) = OfflineOutbox.flush(ctxBefore)
+                val result = OfflineOutbox.flush(ctxBefore)
                 val warning = OfflineOutbox.consumeCorruptWarning(ctxBefore)
+                val rejectionMessage = result.rejectionMessage ?: OfflineOutbox.rejectedMessage(ctxBefore)
                 _uiState.update {
                     it.copy(
-                        pendingOutboxCount = rem,
+                        pendingOutboxCount = result.retryableCount,
+                        rejectedOutboxCount = result.rejectedCount,
+                        rejectedOutboxMessage = rejectionMessage,
                         outboxWarning = warning ?: it.outboxWarning
                     )
                 }

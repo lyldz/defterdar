@@ -1,6 +1,7 @@
 package com.example.defterdar.ui.shell
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,9 @@ fun StatusBanner(
     onFlushOutbox: () -> Unit,
     onOpenUpdate: () -> Unit,
     outboxWarning: String? = null,
-    onDismissOutboxWarning: () -> Unit = {}
+    onDismissOutboxWarning: () -> Unit = {},
+    rejectedOutboxCount: Int = 0,
+    rejectedOutboxMessage: String? = null
 ) {
     val updatePhase = updateStatus.phase
     val showUpdateBanner = availableUpdate != null && updatePhase in listOf(
@@ -108,6 +111,33 @@ fun StatusBanner(
                 fgColor = DefterdarColors.IncomeDark,
                 onAction = onOpenUpdate
             )
+        }
+    }
+
+    if (rejectedOutboxCount > 0) {
+        Surface(
+            color = DefterdarColors.BadgeAmberSoft,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DefterdarSpacing.Lg, vertical = DefterdarSpacing.Sm)
+            ) {
+                Text(
+                    text = "$rejectedOutboxCount çevrimdışı harcama kalıcı olarak reddedildi; yeniden denenmeyecek ve cihazda korunuyor.",
+                    style = DefterdarType.Caption,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DefterdarColors.BadgeAmberFg
+                )
+                if (!rejectedOutboxMessage.isNullOrBlank()) {
+                    Text(
+                        text = "Son hata: $rejectedOutboxMessage",
+                        style = DefterdarType.Caption,
+                        color = DefterdarColors.InkSecondary
+                    )
+                }
+            }
         }
     }
 }

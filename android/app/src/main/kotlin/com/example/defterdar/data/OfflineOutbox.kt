@@ -24,7 +24,16 @@ data class PendingExpense(
     val paymentMethod: String,
     val isTasOcagi: Boolean,
     val cardId: String,
-    val paidBy: String = ""
+    val paidBy: String = "",
+    val rejected: Boolean = false,
+    val rejectionMessage: String = ""
+)
+
+data class OutboxFlushResult(
+    val sent: Int,
+    val retryableCount: Int,
+    val rejectedCount: Int,
+    val rejectionMessage: String? = null
 )
 
 internal class OutboxStore(
@@ -85,7 +94,9 @@ internal class OutboxStore(
                         paymentMethod = o.optString("payment_method", "Kredi Kartı"),
                         isTasOcagi = o.optBoolean("is_tas_ocagi", false),
                         cardId = o.optString("card_id", ""),
-                        paidBy = o.optString("paid_by", "")
+                        paidBy = o.optString("paid_by", ""),
+                        rejected = o.optBoolean("rejected", false),
+                        rejectionMessage = o.optString("rejection_message", "")
                     )
                 )
             }
@@ -120,6 +131,8 @@ internal class OutboxStore(
                     .put("is_tas_ocagi", p.isTasOcagi)
                     .put("card_id", p.cardId)
                     .put("paid_by", p.paidBy)
+                    .put("rejected", p.rejected)
+                    .put("rejection_message", p.rejectionMessage)
             )
         }
         val payloadBytes = arr.toString().toByteArray(Charsets.UTF_8)
@@ -140,7 +153,19 @@ internal class OutboxStore(
     }
 
     suspend fun count(): Int = mutex.withLock {
-        readListLocked().size
+        readListLocked().count { !it.rejected }
+    }
+
+    suspend fun rejectedCount(): Int = mutex.withLock {
+        readListLocked().count { it.rejected }
+    }
+
+    suspend fun rejectedMessage(): String? = mutex.withLock {
+        readListLocked().lastOrNull { it.rejected && it.rejectionMessage.isNotBlank() }?.rejectionMessage
+    }
+
+    suspend fun rejectedItems(): List<PendingExpense> = mutex.withLock {
+        readListLocked().filter { it.rejected }
     }
 
     suspend fun enqueue(item: PendingExpense): Int = mutex.withLock {
@@ -149,16 +174,29 @@ internal class OutboxStore(
             list.add(item)
         }
         writeListAtomicLocked(list)
-        list.size
+        list.count { !it.rejected }
     }
 
-    suspend fun flush(): Pair<Int, Int> = mutex.withLock {
+    suspend fun flush(): OutboxFlushResult = mutex.withLock {
         val list = readListLocked()
-        if (list.isEmpty()) return@withLock (0 to 0)
+        if (list.isEmpty()) return@withLock OutboxFlushResult(0, 0, 0)
+        if (list.none { !it.rejected }) {
+            return@withLock OutboxFlushResult(
+                sent = 0,
+                retryableCount = 0,
+                rejectedCount = list.size,
+                rejectionMessage = null
+            )
+        }
         val remaining = mutableListOf<PendingExpense>()
         var sent = 0
+        var rejectionMessage: String? = null
         for (i in list.indices) {
             val item = list[i]
+            if (item.rejected) {
+                remaining.add(item)
+                continue
+            }
             val result = try {
                 sender(item)
             } catch (e: CancellationException) {
@@ -170,14 +208,23 @@ internal class OutboxStore(
                 runCatching { writeListAtomicLocked(unsent) }
                 throw e
             }
-            if (result is ExpenseAddResult.Saved) {
-                sent++
-            } else {
-                remaining.add(item)
+            when (result) {
+                ExpenseAddResult.Saved -> sent++
+                is ExpenseAddResult.Retryable -> remaining.add(item)
+                is ExpenseAddResult.Rejected -> {
+                    val message = result.message.ifBlank { "Sunucu harcamayı kalıcı olarak reddetti." }
+                    remaining.add(item.copy(rejected = true, rejectionMessage = message))
+                    rejectionMessage = message
+                }
             }
         }
         writeListAtomicLocked(remaining)
-        sent to remaining.size
+        OutboxFlushResult(
+            sent = sent,
+            retryableCount = remaining.count { !it.rejected },
+            rejectedCount = remaining.count { it.rejected },
+            rejectionMessage = rejectionMessage
+        )
     }
 
     fun consumeCorruptWarning(): String? {
@@ -230,6 +277,14 @@ object OfflineOutbox {
         storeFor(context).count()
     }
 
+    suspend fun rejectedCount(context: Context): Int = withContext(Dispatchers.IO) {
+        storeFor(context).rejectedCount()
+    }
+
+    suspend fun rejectedMessage(context: Context): String? = withContext(Dispatchers.IO) {
+        storeFor(context).rejectedMessage()
+    }
+
     suspend fun enqueue(
         context: Context,
         requestId: String,
@@ -261,8 +316,8 @@ object OfflineOutbox {
         )
     }
 
-    /** Kuyruktaki harcamaları sunucuya göndermeyi dener; (gönderilen, kalan) çiftini döner. */
-    suspend fun flush(context: Context): Pair<Int, Int> = withContext(Dispatchers.IO) {
+    /** Kuyruktaki harcamaları dener; kalıcı hatalı kayıtları tekrar denemeden saklar. */
+    suspend fun flush(context: Context): OutboxFlushResult = withContext(Dispatchers.IO) {
         storeFor(context).flush()
     }
 
