@@ -272,6 +272,7 @@ def save_ledger(data: Dict[str, Any]) -> None:
             backup_file = BACKUPS_DIR / f"defterdar_{today_tag}.json"
             if DATA_FILE.exists() and not backup_file.exists():
                 try:
+                    backup_file.parent.mkdir(parents=True, exist_ok=True)
                     backup_file.write_bytes(DATA_FILE.read_bytes())
                 except Exception as exc:
                     raise LedgerBackupError(
