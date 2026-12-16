@@ -157,6 +157,8 @@ curl http://localhost:8765/
 > [!WARNING]
 > Sunucu düz HTTP ile çalışır ve `--host 0.0.0.0` tüm ağ arayüzlerini dinler. İnternete doğrudan açmayın; yerel ağda veya Tailscale gibi özel bir ağda kullanın. İlk girişten sonra varsayılan PIN kodlarını (`storage.py` içinde tanımlıdır) mutlaka değiştirin.
 
+PIN girişi varsayılan olarak beş hatalı denemeden sonra beş dakika kilitlenir. Eşik ve süre sunucu ortam değişkenleriyle ayarlanabilir: `PIN_LOGIN_MAX_ATTEMPTS` (1–100) ve `PIN_LOGIN_LOCKOUT_SECONDS` (1–86400).
+
 ### Android uygulaması
 
 **Hazır APK:** Deponun GitHub Releases sayfasından son `defterdar-v*.apk` dosyasını indirip kurun.
