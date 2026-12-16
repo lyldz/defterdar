@@ -581,6 +581,8 @@ class User2PermissionsTests(unittest.TestCase):
             ("POST", "/api/parse-pdf"),
             ("GET", "/api/app/latest-release"),
             ("GET", "/api/app/download-apk/{tag}"),
+            ("GET", "/api/recovery/status"),
+            ("POST", "/api/recovery/restore"),
         }
         owner_only = {
             ("PUT", "/api/auth/settings"),
