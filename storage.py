@@ -1,6 +1,9 @@
 import hashlib
+import hmac
 import json
 import os
+import re
+import secrets
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -30,8 +33,57 @@ def ledger_lock() -> Iterator[None]:
         yield
 
 
+_PIN_SCRYPT_N = 2**14
+_PIN_SCRYPT_R = 8
+_PIN_SCRYPT_P = 1
+_PIN_SALT_BYTES = 16
+_PIN_HASH_BYTES = 32
+
+
 def hash_pin(pin: str) -> str:
-    return hashlib.sha256(f"defterdar_v2_{pin.strip()}".encode("utf-8")).hexdigest()
+    salt = secrets.token_bytes(_PIN_SALT_BYTES)
+    digest = hashlib.scrypt(
+        pin.strip().encode("utf-8"),
+        salt=salt,
+        n=_PIN_SCRYPT_N,
+        r=_PIN_SCRYPT_R,
+        p=_PIN_SCRYPT_P,
+        dklen=_PIN_HASH_BYTES,
+    )
+    return f"scrypt$1${salt.hex()}${digest.hex()}"
+
+
+def verify_pin(pin: str, stored_hash: str) -> bool:
+    if not isinstance(stored_hash, str):
+        return False
+
+    parts = stored_hash.split("$")
+    if len(parts) == 4 and parts[:2] == ["scrypt", "1"]:
+        try:
+            salt = bytes.fromhex(parts[2])
+            expected = bytes.fromhex(parts[3])
+        except ValueError:
+            return False
+        if len(salt) != _PIN_SALT_BYTES or len(expected) != _PIN_HASH_BYTES:
+            return False
+        actual = hashlib.scrypt(
+            pin.strip().encode("utf-8"),
+            salt=salt,
+            n=_PIN_SCRYPT_N,
+            r=_PIN_SCRYPT_R,
+            p=_PIN_SCRYPT_P,
+            dklen=_PIN_HASH_BYTES,
+        )
+        return hmac.compare_digest(actual, expected)
+
+    if re.fullmatch(r"[0-9a-f]{64}", stored_hash):
+        legacy = hashlib.sha256(f"defterdar_v2_{pin.strip()}".encode("utf-8")).hexdigest()
+        return hmac.compare_digest(legacy, stored_hash)
+    return False
+
+
+def is_legacy_pin_hash(stored_hash: str) -> bool:
+    return isinstance(stored_hash, str) and re.fullmatch(r"[0-9a-f]{64}", stored_hash) is not None
 
 
 def ensure_defaults(data: Dict[str, Any]) -> Dict[str, Any]:
