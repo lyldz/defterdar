@@ -1432,23 +1432,67 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
             raise HTTPException(status_code=409, detail="Bu dönem için zaten eklendi.")
         amount = payload.amount or float(rec["amount"])
         if rec["kind"] == "expense":
-            add_expense(ExpenseItemCreate(
+            item = ExpenseItemCreate(
                 date=date_str, merchant=rec.get("merchant") or rec["title"], item_name=rec["title"],
                 category=rec.get("category") or "Diğer", unit_price=amount, total_price=amount,
                 payment_method=rec.get("payment_method", "Kredi Kartı"), expense_scope=rec.get("expense_scope", "ortak"),
-                notes=rec.get("notes", ""), card_id=rec.get("card_id") or None), user_id)
+                notes=rec.get("notes", ""), card_id=rec.get("card_id") or None)
+            new_item = {
+                "id": f"exp_{uuid.uuid4().hex[:8]}",
+                "receipt_id": item.receipt_id or "",
+                "date": item.date,
+                "merchant": item.merchant,
+                "merchant_tag": normalize_merchant_tag(item.merchant),
+                "item_name": item.item_name,
+                "category": item.category,
+                "quantity": item.quantity,
+                "unit_price": round(item.unit_price, 2),
+                "total_price": round(item.total_price if item.total_price is not None else item.quantity * item.unit_price, 2),
+                "payment_method": item.payment_method,
+                "expense_scope": item.expense_scope,
+                "paid_by": item.paid_by or user_id,
+                "is_tas_ocagi": item.is_tas_ocagi,
+                "is_bag": item.is_bag,
+                "image_filename": item.image_filename or "",
+                "notes": item.notes,
+                "card_id": item.card_id or "",
+                "created_at": datetime.now().isoformat(),
+            }
+            if bool(ledger.get("settings", {}).get("enforce_special_rules", True)):
+                enforce_bill_and_special_rules(new_item)
+            ledger["expenses"].insert(0, new_item)
         elif rec["kind"] == "income":
-            add_income(IncomeCreate(date=date_str, title=rec["title"], category=rec.get("category") or "Diğer Gelir",
-                                    amount=amount, notes=rec.get("notes", "")), user_id)
+            item = IncomeCreate(date=date_str, title=rec["title"], category=rec.get("category") or "Diğer Gelir",
+                                amount=amount, notes=rec.get("notes", ""))
+            ledger["incomes"].insert(0, {
+                "id": f"inc_{uuid.uuid4().hex[:8]}",
+                "user_id": user_id,
+                "date": item.date,
+                "title": item.title,
+                "category": item.category,
+                "amount": round(item.amount, 2),
+                "gross_earned": round(item.gross_earned, 2) if item.gross_earned is not None else None,
+                "payroll_deduction": round(item.payroll_deduction, 2) if item.payroll_deduction is not None else None,
+                "notes": item.notes,
+                "created_at": datetime.now().isoformat(),
+            })
         else:
-            add_bank_deduction(BankDeductionCreate(date=date_str, title=rec["title"],
-                                                   category=rec.get("category") or "Banka Kesintisi / Masraf",
-                                                   bank_name=rec.get("bank_name", ""), amount=amount,
-                                                   notes=rec.get("notes", "")), user_id)
-        ledger = load_ledger()  # kayıt yukarıda yazıldı; şimdi dönemi işaretle
-        for r in ledger.get("recurring", []):
-            if r.get("id") == rec_id:
-                r.setdefault("applied_cycles", []).append(cycle)
+            item = BankDeductionCreate(date=date_str, title=rec["title"],
+                                       category=rec.get("category") or "Banka Kesintisi / Masraf",
+                                       bank_name=rec.get("bank_name", ""), amount=amount,
+                                       notes=rec.get("notes", ""))
+            ledger["bank_deductions"].insert(0, {
+                "id": f"ded_{uuid.uuid4().hex[:8]}",
+                "user_id": user_id,
+                "date": item.date,
+                "title": item.title,
+                "category": item.category,
+                "bank_name": item.bank_name,
+                "amount": round(item.amount, 2),
+                "notes": item.notes,
+                "created_at": datetime.now().isoformat(),
+            })
+        rec.setdefault("applied_cycles", []).append(cycle)
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
