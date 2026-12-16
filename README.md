@@ -222,6 +222,10 @@ Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar
 > [!CAUTION]
 > Defter ve yüklenen fişler gerçek finansal veri içerir. Depoyu herkese açık yapmayın.
 
+### Bozuk defter kurtarma
+
+Defter JSON'u bozuksa API, normal istekleri `503` ile durdurur ve `/api/recovery/status` yanıtında kurtarma durumunu ve şema doğrulamasından geçen yedekleri bildirir. `/api/recovery/restore` üzerinden seçilen yedek, o yedekteki 1. kullanıcı PIN'i doğrulandıktan sonra açıkça geri yüklenir; bozuk dosya önce yedekler klasöründe saklanır. Günlük yedek yazılamazsa kayıt işlemi başarısız olur ve mevcut defter değiştirilmez.
+
 ### Testler
 
 ```bash

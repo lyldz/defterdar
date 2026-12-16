@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import pwd
@@ -17,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from accounting import (
@@ -45,13 +46,50 @@ from storage import (
     CLOSINGS_DIR,
     DATA_FILE,
     UPLOADS_DIR,
+    LedgerBackupError,
+    LedgerCorruptionError,
+    InvalidLedgerBackupError,
     hash_pin,
+    get_ledger_recovery_status,
     ledger_lock,
+    load_backup,
     load_ledger,
+    restore_backup,
     save_ledger,
 )
 
 app = FastAPI(title="Defterdar v2.0 — Kişisel & Ortak Muhasebe Sistemi")
+
+
+@app.exception_handler(LedgerCorruptionError)
+async def ledger_corruption_handler(request, exc: LedgerCorruptionError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": {
+                "code": "ledger_corrupt",
+                "message": str(exc),
+                "recovery_endpoint": "/api/recovery/status",
+            }
+        },
+    )
+
+
+@app.exception_handler(LedgerBackupError)
+async def ledger_backup_error_handler(request, exc: LedgerBackupError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": {"code": "ledger_backup_failed", "message": str(exc)}},
+    )
+
+
+@app.exception_handler(InvalidLedgerBackupError)
+async def invalid_ledger_backup_handler(request, exc: InvalidLedgerBackupError):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": {"code": "invalid_ledger_backup", "message": str(exc)}},
+    )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -181,6 +219,11 @@ def _update_by_id(ledger: Dict[str, Any], key: str, item_id: str, payload: BaseM
 class PinLoginInput(BaseModel):
     pin: str
     user_id: Optional[str] = None
+
+
+class LedgerRestoreInput(BaseModel):
+    backup_name: str
+    pin: str
 
 
 class SecuritySettingsUpdate(BaseModel):
@@ -451,6 +494,29 @@ class SettlementCreate(BaseModel):
 
 
 # --- Auth Endpoints ---
+
+@app.get("/api/recovery/status")
+def ledger_recovery_status():
+    return get_ledger_recovery_status()
+
+
+@app.post("/api/recovery/restore")
+def restore_ledger_endpoint(payload: LedgerRestoreInput):
+    backup = load_backup(payload.backup_name)
+    users = backup.get("settings", {}).get("users", [])
+    entered_hash = hash_pin(payload.pin)
+    if not any(
+        user.get("id") == "user_1"
+        and user.get("enabled", True) is not False
+        and hmac.compare_digest(user.get("pin_hash", ""), entered_hash)
+        for user in users
+    ):
+        raise HTTPException(status_code=401, detail="Yedek için geçerli PIN girilmelidir.")
+
+    archived_name = restore_backup(payload.backup_name)
+    ACTIVE_SESSIONS.clear()
+    return {"status": "restored", "archived_corrupt_file": archived_name}
+
 
 @app.get("/api/auth/status")
 def auth_status(defterdar_session: Optional[str] = Cookie(default=None)):
