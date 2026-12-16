@@ -137,13 +137,19 @@ class CategoryEditTests(unittest.TestCase):
         cycle_start, _, _ = accounting.get_15_to_14_cycle(now)
         _, previous_end, _ = accounting.get_previous_cycle(cycle_start)
         old_date = accounting.get_previous_cycle(cycle_start)[0]
+        ledger = storage.load_ledger()
+        ledger["settings"]["auto_closing_snapshot"] = False
+        storage.save_ledger(ledger)
         item = self._add(date=old_date)
-        _, initial_summary = accounting.compute_summary(storage.load_ledger(), viewer_user_id="user_1")
+        ledger = storage.load_ledger()
+        ledger["settings"]["auto_closing_snapshot"] = True
+        storage.save_ledger(ledger)
+        initial_summary = defterdar_app.get_ledger(user_id="user_1")["summary"]
         initial_closing = next(c for c in initial_summary["closings_archive"] if c["cycle_end"] == previous_end)
         self.assertEqual(initial_closing["cycle_total"], 100.0)
 
         self._update(item["id"], unit_price=175.0)
-        _, updated_summary = accounting.compute_summary(storage.load_ledger(), viewer_user_id="user_1")
+        updated_summary = defterdar_app.get_ledger(user_id="user_1")["summary"]
         updated_closing = next(c for c in updated_summary["closings_archive"] if c["cycle_end"] == previous_end)
 
         self.assertEqual(updated_closing["cycle_total"], 175.0)
