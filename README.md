@@ -68,6 +68,8 @@ Sistem iki parçadan oluşur:
 - Ayarları JSON olarak dışa/içe aktarma ve varsayılanlara sıfırlama
 - Defteri tek dokunuşla özel GitHub deposuna gönderme
 
+Defter dosyası bozulursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` günlük yedek dosyalarının adlarını listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır.
+
 ## Teknoloji Yığını ve Mimari
 
 | Katman | Teknoloji |
