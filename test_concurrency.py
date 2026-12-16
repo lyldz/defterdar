@@ -359,6 +359,50 @@ class LedgerConcurrencyTests(unittest.TestCase):
         saved_rec = next(r for r in ledger["recurring"] if r["id"] == rec["id"])
         self.assertEqual(len(saved_rec["applied_cycles"]), 1)
 
+    def test_apply_recurring_saves_record_and_cycle_marker_together(self):
+        today = date.today().isoformat()
+        cycle = defterdar_app._cycle_start_of(storage.load_ledger(), today)
+        original_save = defterdar_app.save_ledger
+
+        for kind, collection, title, title_field in (
+            ("expense", "expenses", "İnternet", "item_name"),
+            ("income", "incomes", "Maaş", "title"),
+            ("deduction", "bank_deductions", "Banka masrafı", "title"),
+        ):
+            with self.subTest(kind=kind):
+                rec = defterdar_app.add_recurring(
+                    defterdar_app.RecurringCreate(kind=kind, title=title, amount=300.0),
+                    user_id="user_1",
+                )["item"]
+                save_calls = 0
+
+                def save_once_then_fail(ledger):
+                    nonlocal save_calls
+                    save_calls += 1
+                    if save_calls > 1:
+                        raise OSError("simulated second-save failure")
+                    original_save(ledger)
+
+                with patch.object(defterdar_app, "save_ledger", side_effect=save_once_then_fail):
+                    result = defterdar_app.apply_recurring(
+                        rec["id"], defterdar_app.RecurringApply(date=today), user_id="user_1"
+                    )
+
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual(save_calls, 1)
+                ledger = storage.load_ledger()
+                self.assertEqual(
+                    len([entry for entry in ledger[collection] if entry[title_field] == title]),
+                    1,
+                )
+                saved_rec = next(r for r in ledger["recurring"] if r["id"] == rec["id"])
+                self.assertEqual(saved_rec["applied_cycles"], [cycle])
+                with self.assertRaises(HTTPException) as exc:
+                    defterdar_app.apply_recurring(
+                        rec["id"], defterdar_app.RecurringApply(date=today), user_id="user_1"
+                    )
+                self.assertEqual(exc.exception.status_code, 409)
+
     def test_concurrent_closing_snapshot_written_only_once(self):
         """accounting.compute_summary içindeki kapanış anlık görüntüsü TOCTOU olmadan tek kez yazılmalı."""
         now = datetime.now()
