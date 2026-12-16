@@ -74,6 +74,19 @@ class StorageRecoveryTests(unittest.TestCase):
 
         self.assertEqual(self.data_file.read_bytes(), original_contents)
 
+    def test_daily_backup_creates_missing_backup_directory(self):
+        initial = {"settings": {"auto_daily_backup": False}, "expenses": []}
+        storage.save_ledger(initial)
+        original_contents = self.data_file.read_bytes()
+        self.backups_dir.rmdir()
+        updated = {"settings": {"auto_daily_backup": True}, "expenses": [{"id": "new"}]}
+
+        storage.save_ledger(updated)
+
+        backup_name = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
+        self.assertEqual((self.backups_dir / backup_name).read_bytes(), original_contents)
+        self.assertEqual(storage.load_ledger()["expenses"], [{"id": "new"}])
+
     def test_existing_invalid_daily_backup_aborts_primary_write(self):
         initial = {"settings": {"auto_daily_backup": False}, "expenses": []}
         storage.save_ledger(initial)
