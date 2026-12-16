@@ -68,7 +68,7 @@ async def ledger_corruption_handler(request, exc: LedgerCorruptionError):
         content={
             "detail": {
                 "code": "ledger_corrupt",
-                "message": str(exc),
+                "message": "Defter dosyası bozuk veya şema doğrulamasından geçemedi.",
                 "recovery_endpoint": "/api/recovery/status",
             }
         },
@@ -79,7 +79,12 @@ async def ledger_corruption_handler(request, exc: LedgerCorruptionError):
 async def ledger_backup_error_handler(request, exc: LedgerBackupError):
     return JSONResponse(
         status_code=503,
-        content={"detail": {"code": "ledger_backup_failed", "message": str(exc)}},
+        content={
+            "detail": {
+                "code": "ledger_backup_failed",
+                "message": "Yedekleme başarısız; defter kaydedilmedi.",
+            }
+        },
     )
 
 
@@ -87,7 +92,12 @@ async def ledger_backup_error_handler(request, exc: LedgerBackupError):
 async def invalid_ledger_backup_handler(request, exc: InvalidLedgerBackupError):
     return JSONResponse(
         status_code=400,
-        content={"detail": {"code": "invalid_ledger_backup", "message": str(exc)}},
+        content={
+            "detail": {
+                "code": "invalid_ledger_backup",
+                "message": "Seçilen yedek eksik, bozuk veya geçersiz.",
+            }
+        },
     )
 
 

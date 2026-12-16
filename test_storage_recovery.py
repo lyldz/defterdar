@@ -32,7 +32,7 @@ class StorageRecoveryTests(unittest.TestCase):
             storage.load_ledger()
         status = storage.get_ledger_recovery_status()
         self.assertEqual(status["status"], "corrupt")
-        self.assertIn("geçerli JSON", status["message"])
+        self.assertIn("bozuk", status["message"])
 
     def test_backup_listing_and_restore_validate_schema_and_preserve_corrupt_file(self):
         backup_name = "defterdar_2026-12-15.json"
@@ -53,6 +53,14 @@ class StorageRecoveryTests(unittest.TestCase):
         self.assertEqual(storage.load_ledger()["expenses"], [])
         with self.assertRaises(storage.InvalidLedgerBackupError):
             storage.load_backup("../defterdar_2026-12-15.json")
+
+    def test_backup_symlink_cannot_escape_backup_directory(self):
+        outside_file = self.tmp_dir / "outside.json"
+        outside_file.write_text(json.dumps(storage.ensure_defaults({})), encoding="utf-8")
+        (self.backups_dir / "defterdar_2026-12-15.json").symlink_to(outside_file)
+
+        with self.assertRaises(storage.InvalidLedgerBackupError):
+            storage.load_backup("defterdar_2026-12-15.json")
 
     def test_daily_backup_failure_aborts_primary_write(self):
         initial = {"settings": {"auto_daily_backup": False}, "expenses": []}

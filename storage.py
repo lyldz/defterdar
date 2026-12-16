@@ -188,13 +188,20 @@ def load_ledger() -> Dict[str, Any]:
 def load_backup(backup_name: str) -> Dict[str, Any]:
     if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
         raise InvalidLedgerBackupError("Geçersiz yedek dosyası adı.")
-    backup_path = BACKUPS_DIR / backup_name
+    backup_path = next(
+        (path for path in BACKUPS_DIR.glob("defterdar_*.json") if path.name == backup_name),
+        None,
+    )
+    if backup_path is None or backup_path.resolve().parent != BACKUPS_DIR.resolve():
+        raise InvalidLedgerBackupError("Seçilen yedek dosyası bulunamadı.")
     try:
         return ensure_defaults(_read_ledger_file(backup_path))
     except FileNotFoundError as exc:
         raise InvalidLedgerBackupError("Seçilen yedek dosyası bulunamadı.") from exc
     except LedgerCorruptionError as exc:
         raise InvalidLedgerBackupError("Seçilen yedek geçersiz veya bozuk.") from exc
+    except OSError as exc:
+        raise LedgerBackupError("Seçilen yedek okunamadı.") from exc
 
 
 def list_valid_backups() -> list[str]:
@@ -218,8 +225,12 @@ def get_ledger_recovery_status() -> Dict[str, Any]:
         return {"status": "missing", "backups": backups}
     try:
         _read_ledger_file(DATA_FILE)
-    except LedgerCorruptionError as exc:
-        return {"status": "corrupt", "message": str(exc), "backups": backups}
+    except LedgerCorruptionError:
+        return {
+            "status": "corrupt",
+            "message": "Defter dosyası bozuk veya şema doğrulamasından geçemedi.",
+            "backups": backups,
+        }
     return {"status": "healthy", "backups": backups}
 
 
