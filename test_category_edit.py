@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -131,6 +131,24 @@ class CategoryEditTests(unittest.TestCase):
         result = self._update(item["id"], category="Market")
         self.assertEqual((result["item"]["is_tas_ocagi"], result["item"]["lock_scope"]), (False, False))
         self.assertEqual(result["summary"]["tas_ocagi_all_total"], 0.0)
+
+    def test_editing_closed_expense_reseals_archive(self):
+        now = datetime.now()
+        cycle_start, _, _ = accounting.get_15_to_14_cycle(now)
+        _, previous_end, _ = accounting.get_previous_cycle(cycle_start)
+        old_date = accounting.get_previous_cycle(cycle_start)[0]
+        item = self._add(date=old_date)
+        _, initial_summary = accounting.compute_summary(storage.load_ledger(), viewer_user_id="user_1")
+        initial_closing = next(c for c in initial_summary["closings_archive"] if c["cycle_end"] == previous_end)
+        self.assertEqual(initial_closing["cycle_total"], 100.0)
+
+        self._update(item["id"], unit_price=175.0)
+        _, updated_summary = accounting.compute_summary(storage.load_ledger(), viewer_user_id="user_1")
+        updated_closing = next(c for c in updated_summary["closings_archive"] if c["cycle_end"] == previous_end)
+
+        self.assertEqual(updated_closing["cycle_total"], 175.0)
+        self.assertEqual(updated_closing["revision"], initial_closing["revision"] + 1)
+        self.assertEqual(updated_closing["status"], "sealed")
 
 
 if __name__ == "__main__":

@@ -149,11 +149,28 @@ def save_ledger(data: Dict[str, Any]) -> None:
         _atomic_write_json(DATA_FILE, data)
 
 
-def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any]) -> None:
+def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any], reseal: bool = False) -> None:
     with _FILE_LOCK:
         closing_file = CLOSINGS_DIR / f"closing_{cycle_end}.json"
-        if not closing_file.exists():
-            _atomic_write_json(closing_file, snapshot)
+        if closing_file.exists():
+            if not reseal:
+                return
+            with open(closing_file, "r", encoding="utf-8") as f:
+                previous = json.load(f)
+            metadata = {"status", "revision", "revised_at"}
+            previous_data = {k: v for k, v in previous.items() if k not in metadata}
+            updated_data = {k: v for k, v in snapshot.items() if k not in metadata}
+            if previous_data == updated_data:
+                return
+            snapshot = dict(snapshot)
+            snapshot["status"] = "sealed"
+            snapshot["revision"] = int(previous.get("revision", 1)) + 1
+            snapshot["revised_at"] = datetime.now().isoformat()
+        else:
+            snapshot = dict(snapshot)
+            snapshot.setdefault("status", "sealed")
+            snapshot.setdefault("revision", 1)
+        _atomic_write_json(closing_file, snapshot)
 
 
 def load_all_closings() -> list[Dict[str, Any]]:
