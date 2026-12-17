@@ -42,6 +42,7 @@ import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.computeExpenseFilterSummary
 import com.example.defterdar.ui.formatExpenseFilterSummary
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isDateInCycle
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.parseHexColor
@@ -104,7 +105,7 @@ fun ExpensesScreen(
     var pendingDeleteItem by remember { mutableStateOf<ExpenseItem?>(null) }
     var viewingPhotoFilename by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(snapshot.expenses, searchQuery, selectedGroupId, scopeFilter, onlyWithPhoto) {
+    val filtered = remember(snapshot.expenses, snapshot.cycleStart, snapshot.cycleEnd, searchQuery, selectedGroupId, scopeFilter, onlyWithPhoto) {
         val q = searchQuery.trim().lowercase(Locale.forLanguageTag("tr-TR"))
         snapshot.expenses.filter { e ->
             val matchGroup = selectedGroupId == null || e.groupId == selectedGroupId
@@ -115,7 +116,8 @@ fun ExpensesScreen(
                 e.merchant.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
                 e.merchantTag.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
                 e.category.lowercase(Locale.forLanguageTag("tr-TR")).contains(q)
-            matchGroup && matchScope && matchPhoto && matchQuery
+            isDateInCycle(e.date, snapshot.cycleStart, snapshot.cycleEnd) &&
+                matchGroup && matchScope && matchPhoto && matchQuery
         }
     }
 

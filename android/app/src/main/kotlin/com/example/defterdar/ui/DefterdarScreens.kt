@@ -75,7 +75,11 @@ import com.example.defterdar.ui.viewmodel.DefterdarViewModel
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdatePhase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,6 +160,16 @@ fun DefterdarApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(ui.isUnlocked, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd) {
+        while (ui.isUnlocked && ui.selectedCycleStart == null) {
+            delay(60_000)
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            if (shouldRefreshCycle(today, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd)) {
+                vm.refreshLedger()
+            }
+        }
     }
 
     suspend fun editRecord(path: String, body: Map<String, Any>): Boolean {

@@ -61,10 +61,9 @@ jobs:
           DEFTERDAR_KEY_PASS: ${{ secrets.DEFTERDAR_KEY_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleRelease
+          ./gradlew assembleRelease
 
-      - name: Run Android unit tests and build debug APK (no signing secret)
-        if: steps.signing.outputs.signed != 'true'
+      - name: Run Android unit tests and build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
@@ -91,6 +90,13 @@ jobs:
         with:
           name: defterdar-apk
           path: defterdar-*.apk
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: defterdar-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
