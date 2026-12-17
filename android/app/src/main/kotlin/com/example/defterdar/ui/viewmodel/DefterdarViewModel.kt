@@ -9,6 +9,7 @@ import com.example.defterdar.data.LedgerCache
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.data.OfflineOutbox
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.selectedCycleOrAutomatic
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdateManager
@@ -27,6 +28,16 @@ enum class DefterdarTab {
     TRANSACTIONS,
     PAYMENTS,
     MORE
+}
+
+internal fun isCycleRequestForDifferentSnapshot(
+    requestedCycleStart: String?,
+    displayedCycleStart: String,
+    automaticCycleStart: String?
+): Boolean {
+    val targetCycleStart = requestedCycleStart?.takeIf { it.isNotBlank() }
+        ?: automaticCycleStart?.takeIf { it.isNotBlank() }
+    return targetCycleStart != null && targetCycleStart != displayedCycleStart
 }
 
 data class DefterdarUiState(
@@ -70,6 +81,7 @@ class DefterdarViewModel : ViewModel() {
     private var backgroundTimestampMs: Long = 0L
     private var appContext: Context? = null
     private var updateDownloadJob: Job? = null
+    private var ledgerRequestId = 0L
 
     fun initCacheContext(context: Context) {
         if (appContext == null) {
@@ -406,12 +418,14 @@ class DefterdarViewModel : ViewModel() {
 
     fun onAppForegrounded() {
         val state = _uiState.value
-        if (!state.isUnlocked || !state.snapshot.settings.lockEnabled || backgroundTimestampMs == 0L) return
+        if (!state.isUnlocked || backgroundTimestampMs == 0L) return
         val elapsedMs = System.currentTimeMillis() - backgroundTimestampMs
         val timeoutMs = state.snapshot.settings.autoLockMinutes.coerceIn(1, 60) * 60_000L
-        if (elapsedMs >= timeoutMs) {
-            backgroundTimestampMs = 0L
+        backgroundTimestampMs = 0L
+        if (state.snapshot.settings.lockEnabled && elapsedMs >= timeoutMs) {
             lockNow()
+        } else {
+            refreshLedger()
         }
     }
 
@@ -476,11 +490,13 @@ class DefterdarViewModel : ViewModel() {
     }
 
     fun selectCycle(cycleStart: String?) {
-        _uiState.update { it.copy(selectedCycleStart = cycleStart) }
-        refreshLedger(cycleStart = cycleStart)
+        val selected = selectedCycleOrAutomatic(cycleStart, _uiState.value.snapshot.availableCycles)
+        _uiState.update { it.copy(selectedCycleStart = selected) }
+        refreshLedger(cycleStart = selected)
     }
 
     fun refreshLedger(isPullRefresh: Boolean = false, cycleStart: String? = _uiState.value.selectedCycleStart) {
+        val requestId = ++ledgerRequestId
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -503,7 +519,9 @@ class DefterdarViewModel : ViewModel() {
                     )
                 }
             }
+            if (requestId != ledgerRequestId) return@launch
             val res = DefterdarApi.fetchLedger(cycleStart)
+            if (requestId != ledgerRequestId) return@launch
             res.onSuccess { snap ->
                 val raw = DefterdarApi.lastRawLedgerJson
                 val ctx = appContext
@@ -546,26 +564,43 @@ class DefterdarViewModel : ViewModel() {
                 if (err.message == "LOCKED") {
                     _uiState.update { it.copy(isUnlocked = false, isLoading = false, isRefreshing = false) }
                 } else {
-                    val cached = appContext?.let { LedgerCache.load(it) }
-                    if (cached != null) {
-                        _uiState.update { st ->
-                            st.copy(
-                                snapshot = if (st.snapshot.expenses.isEmpty()) cached.snapshot else st.snapshot,
-                                isLoading = false,
-                                isRefreshing = false,
-                                isOfflinePreview = true,
-                                offlineCachedAtMs = cached.savedAtMs,
-                                errorMessage = null
-                            )
-                        }
-                    } else {
+                    val state = _uiState.value
+                    val automaticCycleStart = state.snapshot.availableCycles.firstOrNull { it.isCurrent }?.start
+                    if (isCycleRequestForDifferentSnapshot(cycleStart, state.snapshot.cycleStart, automaticCycleStart)) {
                         _uiState.update {
                             it.copy(
+                                selectedCycleStart = selectedCycleOrAutomatic(
+                                    state.snapshot.cycleStart,
+                                    state.snapshot.availableCycles
+                                ),
                                 isLoading = false,
                                 isRefreshing = false,
                                 isOfflinePreview = false,
-                                errorMessage = err.message ?: "Veriler alınamadı"
+                                errorMessage = "Seçilen dönem yüklenemedi; önceki dönem ekranda korunuyor. Yeniden deneyin."
                             )
+                        }
+                    } else {
+                        val cached = appContext?.let { LedgerCache.load(it) }
+                        if (cached != null) {
+                            _uiState.update { st ->
+                                st.copy(
+                                    snapshot = if (st.snapshot.expenses.isEmpty()) cached.snapshot else st.snapshot,
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    isOfflinePreview = true,
+                                    offlineCachedAtMs = cached.savedAtMs,
+                                    errorMessage = null
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    isOfflinePreview = false,
+                                    errorMessage = err.message ?: "Veriler alınamadı"
+                                )
+                            }
                         }
                     }
                 }
