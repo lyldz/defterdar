@@ -1,6 +1,7 @@
 package com.example.defterdar.ui
 
 import com.example.defterdar.data.BankDeductionItem
+import com.example.defterdar.data.CycleOption
 import com.example.defterdar.data.ExpenseItem
 import com.example.defterdar.data.IncomeItem
 
@@ -26,6 +27,18 @@ internal fun isDateInCycle(date: String, cycleStart: String, cycleEnd: String): 
     val e = cycleEnd.trim().take(10)
     return d.length == 10 && d >= s && d <= e
 }
+
+internal fun recentCycleExpenses(items: List<ExpenseItem>, cycleStart: String, cycleEnd: String): List<ExpenseItem> {
+    if (cycleStart.isBlank() || cycleEnd.isBlank()) return emptyList()
+    return items.filter { isDateInCycle(it.date, cycleStart, cycleEnd) }.take(5)
+}
+
+internal fun selectedCycleOrAutomatic(start: String?, cycles: List<CycleOption>): String? =
+    start?.takeUnless { selected -> cycles.any { it.start == selected && it.isCurrent } }
+
+internal fun shouldRefreshCycle(today: String, selected: String?, cycleStart: String, cycleEnd: String): Boolean =
+    selected == null && cycleStart.isNotBlank() && cycleEnd.isNotBlank() &&
+        !isDateInCycle(today, cycleStart, cycleEnd)
 
 /**
  * Seçili filtreye göre filtrelenmiş harcamaların (dönem tarihleri verildiyse yalnız o dönemdeki)

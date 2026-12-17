@@ -162,7 +162,8 @@ data class AuthStatus(
 data class CycleOption(
     val start: String,
     val end: String,
-    val label: String
+    val label: String,
+    val isCurrent: Boolean = false
 )
 
 data class PreviousClosing(
@@ -170,6 +171,9 @@ data class PreviousClosing(
     val cycleTotal: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
+    val cycleIncome: Double = 0.0,
+    val cycleDeductions: Double = 0.0,
+    val cycleTotal: Double = 0.0,
     val cycleIncome: Double = 0.0
 )
 
@@ -426,7 +430,8 @@ object DefterdarApi {
                 CycleOption(
                     start = c.optString("start", ""),
                     end = c.optString("end", ""),
-                    label = c.optString("label", "")
+                    label = c.optString("label", ""),
+                    isCurrent = c.optBoolean("is_current", false)
                 )
             }
 
@@ -677,6 +682,9 @@ object DefterdarApi {
                 cardCycleSpend = w.optDouble("credit_card_cycle_spend", 0.0),
                 cycleOrtak = s.optDouble("cycle_ortak_total", 0.0),
                 cycleSahsi = s.optDouble("cycle_sahsi_total", 0.0),
+                cycleIncome = s.optDouble("cycle_income", 0.0),
+                cycleDeductions = s.optDouble("cycle_deductions", 0.0),
+                cycleTotal = s.optDouble("cycle_total", 0.0),
                 tasOcagiCycle = s.optDouble("tas_ocagi_cycle_total", 0.0),
                 tasOcagiDone = s.optBoolean("tas_ocagi_done_this_cycle", false),
                 tasOcagiAllTotal = s.optDouble("tas_ocagi_all_total", 0.0),

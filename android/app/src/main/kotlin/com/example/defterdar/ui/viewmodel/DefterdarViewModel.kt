@@ -9,6 +9,7 @@ import com.example.defterdar.data.LedgerCache
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.data.OfflineOutbox
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.selectedCycleOrAutomatic
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdateManager
@@ -70,6 +71,7 @@ class DefterdarViewModel : ViewModel() {
     private var backgroundTimestampMs: Long = 0L
     private var appContext: Context? = null
     private var updateDownloadJob: Job? = null
+    private var ledgerRequestId = 0L
 
     fun initCacheContext(context: Context) {
         if (appContext == null) {
@@ -406,12 +408,14 @@ class DefterdarViewModel : ViewModel() {
 
     fun onAppForegrounded() {
         val state = _uiState.value
-        if (!state.isUnlocked || !state.snapshot.settings.lockEnabled || backgroundTimestampMs == 0L) return
+        if (!state.isUnlocked || backgroundTimestampMs == 0L) return
         val elapsedMs = System.currentTimeMillis() - backgroundTimestampMs
         val timeoutMs = state.snapshot.settings.autoLockMinutes.coerceIn(1, 60) * 60_000L
-        if (elapsedMs >= timeoutMs) {
-            backgroundTimestampMs = 0L
+        backgroundTimestampMs = 0L
+        if (state.snapshot.settings.lockEnabled && elapsedMs >= timeoutMs) {
             lockNow()
+        } else {
+            refreshLedger()
         }
     }
 
@@ -476,11 +480,13 @@ class DefterdarViewModel : ViewModel() {
     }
 
     fun selectCycle(cycleStart: String?) {
-        _uiState.update { it.copy(selectedCycleStart = cycleStart) }
-        refreshLedger(cycleStart = cycleStart)
+        val selected = selectedCycleOrAutomatic(cycleStart, _uiState.value.snapshot.availableCycles)
+        _uiState.update { it.copy(selectedCycleStart = selected) }
+        refreshLedger(cycleStart = selected)
     }
 
     fun refreshLedger(isPullRefresh: Boolean = false, cycleStart: String? = _uiState.value.selectedCycleStart) {
+        val requestId = ++ledgerRequestId
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -503,7 +509,9 @@ class DefterdarViewModel : ViewModel() {
                     )
                 }
             }
+            if (requestId != ledgerRequestId) return@launch
             val res = DefterdarApi.fetchLedger(cycleStart)
+            if (requestId != ledgerRequestId) return@launch
             res.onSuccess { snap ->
                 val raw = DefterdarApi.lastRawLedgerJson
                 val ctx = appContext
