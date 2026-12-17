@@ -30,6 +30,16 @@ enum class DefterdarTab {
     MORE
 }
 
+internal fun isCycleRequestForDifferentSnapshot(
+    requestedCycleStart: String?,
+    displayedCycleStart: String,
+    automaticCycleStart: String?
+): Boolean {
+    val targetCycleStart = requestedCycleStart?.takeIf { it.isNotBlank() }
+        ?: automaticCycleStart?.takeIf { it.isNotBlank() }
+    return targetCycleStart != null && targetCycleStart != displayedCycleStart
+}
+
 data class DefterdarUiState(
     val isCheckingAuth: Boolean = true,
     val isUnlocked: Boolean = false,
@@ -554,26 +564,43 @@ class DefterdarViewModel : ViewModel() {
                 if (err.message == "LOCKED") {
                     _uiState.update { it.copy(isUnlocked = false, isLoading = false, isRefreshing = false) }
                 } else {
-                    val cached = appContext?.let { LedgerCache.load(it) }
-                    if (cached != null) {
-                        _uiState.update { st ->
-                            st.copy(
-                                snapshot = if (st.snapshot.expenses.isEmpty()) cached.snapshot else st.snapshot,
-                                isLoading = false,
-                                isRefreshing = false,
-                                isOfflinePreview = true,
-                                offlineCachedAtMs = cached.savedAtMs,
-                                errorMessage = null
-                            )
-                        }
-                    } else {
+                    val state = _uiState.value
+                    val automaticCycleStart = state.snapshot.availableCycles.firstOrNull { it.isCurrent }?.start
+                    if (isCycleRequestForDifferentSnapshot(cycleStart, state.snapshot.cycleStart, automaticCycleStart)) {
                         _uiState.update {
                             it.copy(
+                                selectedCycleStart = selectedCycleOrAutomatic(
+                                    state.snapshot.cycleStart,
+                                    state.snapshot.availableCycles
+                                ),
                                 isLoading = false,
                                 isRefreshing = false,
                                 isOfflinePreview = false,
-                                errorMessage = err.message ?: "Veriler alınamadı"
+                                errorMessage = "Seçilen dönem yüklenemedi; önceki dönem ekranda korunuyor. Yeniden deneyin."
                             )
+                        }
+                    } else {
+                        val cached = appContext?.let { LedgerCache.load(it) }
+                        if (cached != null) {
+                            _uiState.update { st ->
+                                st.copy(
+                                    snapshot = if (st.snapshot.expenses.isEmpty()) cached.snapshot else st.snapshot,
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    isOfflinePreview = true,
+                                    offlineCachedAtMs = cached.savedAtMs,
+                                    errorMessage = null
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    isOfflinePreview = false,
+                                    errorMessage = err.message ?: "Veriler alınamadı"
+                                )
+                            }
                         }
                     }
                 }
