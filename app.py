@@ -1152,6 +1152,7 @@ def add_income(item: IncomeCreate, user_id: str = Depends(get_current_user_id)):
         }
         ledger["incomes"].insert(0, new_inc)
         save_ledger(ledger)
+        _reseal_closings(ledger, [new_inc["date"]])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": new_inc, "summary": summary}
 
@@ -1192,6 +1193,7 @@ def add_payroll_with_kmh(payload: PayrollWithBankDeductionCreate, user_id: str =
             ledger["bank_deductions"].insert(0, created_ded)
 
         save_ledger(ledger)
+        _reseal_closings(ledger, [new_inc["date"]])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "income": new_inc, "deduction": created_ded, "summary": summary}
 
@@ -1201,8 +1203,9 @@ def delete_income(item_id: str, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Gelir silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
-        _remove_by_id(ledger, "incomes", item_id, "Gelir kaydı bulunamadı.")
+        removed = _remove_by_id(ledger, "incomes", item_id, "Gelir kaydı bulunamadı.")
         save_ledger(ledger)
+        _reseal_closings(ledger, [removed.get("date", "")])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
 
@@ -1212,8 +1215,10 @@ def update_income(item_id: str, payload: IncomeUpdate, user_id: str = Depends(ge
     _require_user_1(user_id, "Gelir düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
+        original_date = next((x.get("date", "") for x in ledger.get("incomes", []) if x.get("id") == item_id), "")
         item = _update_by_id(ledger, "incomes", item_id, payload, "Gelir kaydı bulunamadı.")
         save_ledger(ledger)
+        _reseal_closings(ledger, [original_date, item.get("date", "")])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": item, "summary": summary}
 
@@ -1785,6 +1790,8 @@ def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_i
         }
         aidat_list.insert(0, new_aidat)
         save_ledger(ledger)
+        if item.status == "paid":
+            _reseal_closings(ledger, [p_date])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": new_aidat, "summary": summary}
 
@@ -1886,6 +1893,7 @@ def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current
         }
         ledger.setdefault("settlements", []).insert(0, new_s)
         save_ledger(ledger)
+        _reseal_closings(ledger, [new_s["cycle_start"], new_s["date"]])
         _, summary = compute_summary(ledger, selected_cycle_start=payload.cycle_start, viewer_user_id=user_id)
     return {"status": "ok", "item": new_s, "summary": summary}
 

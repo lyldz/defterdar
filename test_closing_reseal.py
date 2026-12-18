@@ -122,6 +122,63 @@ class ClosingResealTests(unittest.TestCase):
         refresh.assert_called_once()
         self.assertEqual(refresh.call_args.args[1], [datetime.now().strftime("%Y-%m-%d")])
 
+    def test_paid_aidat_creation_reseals_backdated_cycle(self):
+        _, initial = self._seed_archive()
+        defterdar_app.add_aidat_month(
+            defterdar_app.AidatCreate(
+                month_key="2026-01", amount=500.0, status="paid", paid_date=self.old_date
+            ),
+            user_id="user_1",
+        )
+        closing = self._closing()
+        self.assertEqual(closing["cycle_total"], 600.0)
+        self.assertEqual(closing["revision"], initial.get("revision", 1) + 1)
+
+    def test_income_add_update_delete_reseal(self):
+        _, initial = self._seed_archive()
+        rev = initial.get("revision", 1)
+        inc = defterdar_app.add_income(
+            defterdar_app.IncomeCreate(date=self.old_date, title="Prim", amount=200.0), user_id="user_1"
+        )["item"]
+        closing = self._closing()
+        self.assertEqual(closing["cycle_income"], 200.0)
+        self.assertEqual(closing["revision"], rev + 1)
+
+        defterdar_app.update_income(
+            inc["id"], defterdar_app.IncomeUpdate(amount=350.0), user_id="user_1"
+        )
+        closing = self._closing()
+        self.assertEqual(closing["cycle_income"], 350.0)
+        self.assertEqual(closing["revision"], rev + 2)
+
+        defterdar_app.delete_income(inc["id"], user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_income"], 0.0)
+        self.assertEqual(closing["revision"], rev + 3)
+
+    def test_payroll_reseals(self):
+        _, initial = self._seed_archive()
+        defterdar_app.add_payroll_with_kmh(
+            defterdar_app.PayrollWithBankDeductionCreate(
+                date=self.old_date, title="Maaş", net_received=1000.0, gross_earned=1300.0,
+                payroll_deduction=300.0, kmh_bank_deduction=0.0,
+            ),
+            user_id="user_1",
+        )
+        closing = self._closing()
+        self.assertEqual(closing["cycle_income"], 1000.0)
+        self.assertEqual(closing["revision"], initial.get("revision", 1) + 1)
+
+    def test_settlement_reseals(self):
+        _, initial = self._seed_archive()
+        cycle_start = self._closing()["cycle_start"]
+        with patch.object(defterdar_app, "refresh_closing_snapshots") as refresh:
+            defterdar_app.add_settlement(
+                defterdar_app.SettlementCreate(cycle_start=cycle_start, amount=10.0), user_id="user_1"
+            )
+        refresh.assert_called_once()
+        self.assertIn(cycle_start, refresh.call_args.args[1])
+
     def test_current_cycle_expense_does_not_reseal(self):
         _, initial = self._seed_archive()
         self._add(date=datetime.now().date().isoformat())
