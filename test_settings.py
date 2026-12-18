@@ -8,6 +8,7 @@ import accounting
 import app as defterdar_app
 import settings_schema
 import storage
+from fastapi.testclient import TestClient
 
 
 class DefterdarSettingsTests(unittest.TestCase):
@@ -149,6 +150,75 @@ class DefterdarSettingsTests(unittest.TestCase):
         parsed, err = settings_schema.parse_settings_json("{bad json", {})
         self.assertIsNone(parsed)
         self.assertTrue(bool(err))
+
+    def test_corrupt_ledger_has_recovery_status_and_api_error(self):
+        self.data_file.write_text("{broken", encoding="utf-8")
+        with self.assertRaises(storage.LedgerCorruptError):
+            storage.load_ledger()
+
+        with TestClient(defterdar_app.app) as client:
+            response = client.get("/api/settings")
+            recovery = client.get("/api/recovery")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("/api/recovery", response.json()["detail"])
+        self.assertEqual(recovery.status_code, 200)
+        self.assertEqual(recovery.json()["status"], "recovery_required")
+
+    def test_backup_failure_is_reported_without_overwriting_ledger(self):
+        ledger = storage.load_ledger()
+        ledger["settings"]["lock_enabled"] = False
+        ledger["settings"]["auto_daily_backup"] = False
+        storage.save_ledger(ledger)
+        ledger["settings"]["auto_daily_backup"] = True
+        storage._atomic_write_json(self.data_file, ledger)
+        original = self.data_file.read_bytes()
+
+        with mock.patch.object(storage, "_atomic_write_bytes", side_effect=OSError("disk full")):
+            with TestClient(defterdar_app.app) as client:
+                response = client.put("/api/auth/settings", json={"app_name": "Yeni ad"})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("yedek", response.json()["detail"].lower())
+        self.assertEqual(self.data_file.read_bytes(), original)
+
+    def test_owner_can_restore_only_a_valid_backup_when_ledger_is_corrupt(self):
+        ledger = storage.load_ledger()
+        storage.save_ledger(ledger)
+        backups = storage.list_ledger_backups()
+        self.assertTrue(backups)
+        self.data_file.write_text("{broken", encoding="utf-8")
+
+        with TestClient(defterdar_app.app) as client:
+            wrong_pin = client.post(
+                "/api/recovery/restore",
+                json={"backup_name": backups[0], "pin": "9999"},
+            )
+            response = client.post(
+                "/api/recovery/restore",
+                json={"backup_name": backups[0], "pin": "0000"},
+            )
+
+        self.assertEqual(wrong_pin.status_code, 401)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+        self.assertNotIn("ledger", response.json())
+        self.assertTrue(storage.load_ledger()["settings"]["users"])
+        self.assertEqual(len(list(self.backups_dir.glob("defterdar_corrupt_*.json"))), 1)
+
+    def test_recovery_rejects_backup_with_invalid_ledger_shape(self):
+        self.data_file.write_text("{broken", encoding="utf-8")
+        invalid_backup = self.backups_dir / "defterdar_2026-12-16.json"
+        invalid_backup.write_text("[]", encoding="utf-8")
+
+        with TestClient(defterdar_app.app) as client:
+            response = client.post(
+                "/api/recovery/restore",
+                json={"backup_name": invalid_backup.name, "pin": "0000"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.data_file.read_text(encoding="utf-8"), "{broken")
 
     def test_cycle_start_day_and_api_endpoints_reactive(self):
         from datetime import datetime

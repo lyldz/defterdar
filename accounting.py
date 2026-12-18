@@ -95,7 +95,10 @@ def list_available_cycles(
     cycles_map.setdefault(prev_s, {"start": prev_s, "end": prev_e, "label": prev_l, "is_current": False})
 
     source_expenses = expenses_override if expenses_override is not None else ledger.get("expenses", [])
-    for e in source_expenses:
+    dated_items = list(source_expenses)
+    if expenses_override is None:
+        dated_items += ledger.get("incomes", []) + ledger.get("bank_deductions", [])
+    for e in dated_items:
         dt_str = e.get("date", "")
         if len(dt_str) == 10:
             try:

@@ -44,6 +44,7 @@ import com.example.defterdar.R
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.recentCycleExpenses
 import com.example.defterdar.ui.motion.AnimatedBalanceText
 import com.example.defterdar.ui.motion.pressScale
 import com.example.defterdar.ui.theme.DefterdarColors
@@ -107,7 +108,7 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Kalan para",
+                            text = "Dönem geliri − gideri",
                             style = DefterdarType.Body,
                             color = DefterdarColors.InkSecondary
                         )
@@ -120,11 +121,11 @@ fun OverviewScreen(
                     }
 
                     AnimatedBalanceText(
-                        amount = snapshot.walletBalance,
+                        amount = snapshot.cycleIncome - snapshot.cycleDeductions - snapshot.cycleTotal,
                         privacyMode = privacyMode,
                         currency = cur,
                         style = DefterdarType.Amount,
-                        color = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
+                        color = if (snapshot.cycleIncome - snapshot.cycleDeductions - snapshot.cycleTotal < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
                     )
 
                     if (remainingDays != null) {
@@ -176,12 +177,12 @@ fun OverviewScreen(
 
                             BalanceDetailRow(
                                 label = "Giren",
-                                value = "+${formatMoney(snapshot.walletInflow, privacyMode, cur)}",
+                                value = "+${formatMoney(snapshot.cycleIncome, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Income
                             )
                             BalanceDetailRow(
                                 label = "Çıkan",
-                                value = "−${formatMoney(snapshot.walletOutflow, privacyMode, cur)}",
+                                value = "−${formatMoney(snapshot.cycleDeductions + snapshot.cycleTotal, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Expense
                             )
                             if (snapshot.cardCycleSpend > 0.0) {
@@ -272,7 +273,7 @@ fun OverviewScreen(
 
             // 3. SON 5 İŞLEM (düz liste, ince çizgiyle ayrılmış, kutu içinde kutu yok)
             item {
-                val recent = snapshot.expenses.take(5)
+                val recent = recentCycleExpenses(snapshot.expenses, snapshot.cycleStart, snapshot.cycleEnd)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -284,7 +285,7 @@ fun OverviewScreen(
                             style = DefterdarType.Title,
                             color = DefterdarColors.InkPrimary
                         )
-                        if (snapshot.expenses.isNotEmpty()) {
+                        if (recent.isNotEmpty()) {
                             TextButton(onClick = { onOpenExpensesWithScope("") }) {
                                 Text(
                                     text = "Tümü ›",

@@ -68,6 +68,8 @@ Sistem iki parçadan oluşur:
 - Ayarları JSON olarak dışa/içe aktarma ve varsayılanlara sıfırlama
 - Defteri tek dokunuşla özel GitHub deposuna gönderme
 
+Defter dosyası bozulursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` günlük yedek dosyalarının adlarını listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır.
+
 ## Teknoloji Yığını ve Mimari
 
 | Katman | Teknoloji |
@@ -156,6 +158,8 @@ curl http://localhost:8765/
 
 > [!WARNING]
 > Sunucu düz HTTP ile çalışır ve `--host 0.0.0.0` tüm ağ arayüzlerini dinler. İnternete doğrudan açmayın; yerel ağda veya Tailscale gibi özel bir ağda kullanın. İlk girişten sonra varsayılan PIN kodlarını (`storage.py` içinde tanımlıdır) mutlaka değiştirin.
+
+PIN girişi varsayılan olarak beş hatalı denemeden sonra beş dakika kilitlenir. Eşik ve süre sunucu ortam değişkenleriyle ayarlanabilir: `PIN_LOGIN_MAX_ATTEMPTS` (1–100) ve `PIN_LOGIN_LOCKOUT_SECONDS` (1–86400).
 
 ### Android uygulaması
 

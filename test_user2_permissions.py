@@ -15,6 +15,7 @@ from fastapi import HTTPException, Response, UploadFile
 import accounting
 import app as defterdar_app
 import storage
+from PIL import Image
 
 
 class User2PermissionsTests(unittest.TestCase):
@@ -323,12 +324,20 @@ class User2PermissionsTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 403)
 
         # 2. kullanıcı parse-pdf ile kendi dosyasını yükleyebilir (u2_ öneki alır) ve okuyabilir
-        upload = UploadFile(filename="fis.txt", file=io.BytesIO(b"BIM MARKET\nSUT 45,00\n"))
-        parsed = asyncio.run(
-            defterdar_app.parse_uploaded_pdf(file=upload, raw_text=None, default_date=None, user_id="user_2")
-        )
-        self.assertEqual(parsed["filename"], "fis.txt")
-        saved_u2 = [p.name for p in self.uploads_dir.glob("u2_*_fis.txt")]
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (2, 2)).save(image_buffer, format="JPEG")
+        upload = UploadFile(filename="fis.jpg", file=io.BytesIO(image_buffer.getvalue()))
+        with patch.object(defterdar_app, "extract_text_from_image", return_value=""):
+            parsed = asyncio.run(
+                defterdar_app.parse_uploaded_pdf(
+                    file=upload,
+                    raw_text="BIM MARKET\nSUT 45,00",
+                    default_date=None,
+                    user_id="user_2",
+                )
+            )
+        self.assertEqual(parsed["filename"], "fis.jpg")
+        saved_u2 = [p.name for p in self.uploads_dir.glob("u2_*_fis.jpg")]
         self.assertEqual(len(saved_u2), 1)
         resp2 = defterdar_app.get_receipt_image(saved_u2[0], user_id="user_2")
         self.assertEqual(Path(resp2.path).name, saved_u2[0])
@@ -581,6 +590,8 @@ class User2PermissionsTests(unittest.TestCase):
             ("POST", "/api/parse-pdf"),
             ("GET", "/api/app/latest-release"),
             ("GET", "/api/app/download-apk/{tag}"),
+            ("GET", "/api/recovery"),
+            ("POST", "/api/recovery/restore"),
         }
         owner_only = {
             ("PUT", "/api/auth/settings"),

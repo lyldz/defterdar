@@ -14,10 +14,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from accounting import (
@@ -29,9 +29,13 @@ from accounting import (
     refresh_closing_snapshots,
 )
 from pdf_parser import (
+    MAX_UPLOAD_BYTES,
+    UploadLimitExceededError,
+    UploadValidationError,
     extract_text_from_image,
     extract_text_from_pdf,
     parse_receipt_or_statement_text,
+    validate_uploaded_content,
 )
 from rules import enforce_bill_and_special_rules, normalize_merchant_tag
 from settings_schema import (
@@ -46,13 +50,57 @@ from storage import (
     CLOSINGS_DIR,
     DATA_FILE,
     UPLOADS_DIR,
+    InvalidLedgerBackupError,
+    InvalidRecoveryPinError,
+    LedgerBackupError,
+    LedgerCorruptError,
+    LedgerRestoreError,
     hash_pin,
+    is_legacy_pin_hash,
     ledger_lock,
+    list_ledger_backups,
     load_ledger,
+    restore_ledger_backup,
     save_ledger,
+    verify_pin,
 )
 
 app = FastAPI(title="Defterdar v2.0 — Kişisel & Ortak Muhasebe Sistemi")
+
+
+@app.exception_handler(LedgerCorruptError)
+def ledger_corrupt_error_handler(_request: Request, _exc: LedgerCorruptError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Defter dosyası bozuk; veriler değiştirilmedi. "
+                "Kurtarma seçenekleri için /api/recovery adresini kullanın."
+            )
+        },
+    )
+
+
+@app.exception_handler(LedgerBackupError)
+def ledger_backup_error_handler(_request: Request, _exc: LedgerBackupError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Günlük yedek oluşturulamadı; mevcut defter değiştirilmedi."},
+    )
+
+
+@app.exception_handler(LedgerRestoreError)
+def ledger_restore_error_handler(_request: Request, _exc: LedgerRestoreError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(_exc)},
+    )
+
+
+@app.exception_handler(InvalidLedgerBackupError)
+def invalid_ledger_backup_error_handler(_request: Request, _exc: InvalidLedgerBackupError):
+    return JSONResponse(status_code=400, content={"detail": str(_exc)})
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -65,6 +113,73 @@ app.add_middleware(
 # Active in-memory sessions: token -> user_id
 ACTIVE_SESSIONS: Dict[str, str] = {}
 SESSION_COOKIE_NAME = "defterdar_session"
+
+
+def _positive_int_env(name: str, default: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+    return max(1, min(maximum, value))
+
+
+PIN_LOGIN_MAX_ATTEMPTS = _positive_int_env("PIN_LOGIN_MAX_ATTEMPTS", 5, 100)
+PIN_LOGIN_LOCKOUT_SECONDS = _positive_int_env("PIN_LOGIN_LOCKOUT_SECONDS", 300, 86400)
+_LOGIN_FAILURES: Dict[Tuple[str, str], Tuple[int, float]] = {}
+_LOGIN_FAILURES_LOCK = threading.Lock()
+
+
+def _login_rate_limit_keys(
+    client_ip: str,
+    user_id: Optional[str],
+    fallback_user_ids: Optional[List[str]] = None,
+) -> List[Tuple[str, str]]:
+    keys = [("ip", client_ip)]
+    if user_id:
+        keys.append(("user", user_id))
+    else:
+        keys.extend(("user", uid) for uid in fallback_user_ids or [])
+    return keys
+
+
+def _login_retry_after(keys: List[Tuple[str, str]]) -> int:
+    now = time.monotonic()
+    with _LOGIN_FAILURES_LOCK:
+        retry_after = 0
+        for key in keys:
+            entry = _LOGIN_FAILURES.get(key)
+            if entry is None:
+                continue
+            failures, locked_until = entry
+            if locked_until > now:
+                retry_after = max(retry_after, max(1, int(locked_until - now + 0.999)))
+            elif locked_until:
+                _LOGIN_FAILURES.pop(key, None)
+        return retry_after
+
+
+def _record_login_failure(keys: List[Tuple[str, str]]) -> int:
+    now = time.monotonic()
+    with _LOGIN_FAILURES_LOCK:
+        retry_after = 0
+        for key in keys:
+            failures, locked_until = _LOGIN_FAILURES.get(key, (0, 0.0))
+            failures += 1
+            if failures >= PIN_LOGIN_MAX_ATTEMPTS:
+                locked_until = now + PIN_LOGIN_LOCKOUT_SECONDS
+                retry_after = max(retry_after, PIN_LOGIN_LOCKOUT_SECONDS)
+            _LOGIN_FAILURES[key] = (failures, locked_until)
+        return retry_after
+
+
+def _clear_login_failures(keys: List[Tuple[str, str]]) -> None:
+    with _LOGIN_FAILURES_LOCK:
+        for key in keys:
+            _LOGIN_FAILURES.pop(key, None)
+
+
+def _login_client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def get_current_user_id(defterdar_session: Optional[str] = Cookie(default=None)) -> str:
@@ -180,7 +295,7 @@ def _update_by_id(ledger: Dict[str, Any], key: str, item_id: str, payload: BaseM
 # --- Pydantic Schemas ---
 
 class PinLoginInput(BaseModel):
-    pin: str
+    pin: str = Field(max_length=128)
     user_id: Optional[str] = None
 
 
@@ -215,6 +330,11 @@ class SecuritySettingsUpdate(BaseModel):
 
 class SettingsImportInput(BaseModel):
     raw_json: str
+
+
+class LedgerRecoveryInput(BaseModel):
+    backup_name: str = Field(max_length=100)
+    pin: str = Field(max_length=128)
 
 
 class ExpenseItemCreate(BaseModel):
@@ -492,10 +612,27 @@ def auth_status(defterdar_session: Optional[str] = Cookie(default=None)):
 
 
 @app.post("/api/auth/login")
-def auth_login(payload: PinLoginInput, response: Response):
+def auth_login(
+    payload: PinLoginInput,
+    response: Response,
+    client_ip: str = Depends(_login_client_ip),
+):
+    if not isinstance(client_ip, str):
+        client_ip = "unknown"
     ledger = load_ledger()
     users = ledger.get("settings", {}).get("users", [])
-    entered_hash = hash_pin(payload.pin)
+    fallback_user_ids = [
+        user["id"] for user in users
+        if user.get("enabled", True) is not False and user.get("id")
+    ]
+    limit_keys = _login_rate_limit_keys(client_ip, payload.user_id, fallback_user_ids)
+    retry_after = _login_retry_after(limit_keys)
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     matched_user = None
     for u in users:
@@ -503,12 +640,36 @@ def auth_login(payload: PinLoginInput, response: Response):
             continue
         if payload.user_id and u["id"] != payload.user_id:
             continue
-        if u.get("pin_hash") == entered_hash:
+        if verify_pin(payload.pin, u.get("pin_hash", "")):
             matched_user = u
             break
 
     if not matched_user:
+        retry_after = _record_login_failure(limit_keys)
+        if retry_after:
+            raise HTTPException(
+                status_code=429,
+                detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+                headers={"Retry-After": str(retry_after)},
+            )
         raise HTTPException(status_code=401, detail="Hatalı PIN kodu! Lütfen tekrar deneyin.")
+
+    _clear_login_failures(
+        _login_rate_limit_keys(client_ip, matched_user["id"])
+    )
+
+    if is_legacy_pin_hash(matched_user.get("pin_hash")):
+        old_hash = matched_user["pin_hash"]
+        with ledger_lock():
+            current_ledger = load_ledger()
+            current_user = next(
+                (u for u in current_ledger.get("settings", {}).get("users", [])
+                 if u.get("id") == matched_user["id"]),
+                None,
+            )
+            if current_user and current_user.get("pin_hash") == old_hash:
+                current_user["pin_hash"] = hash_pin(payload.pin)
+                save_ledger(current_ledger)
 
     token = secrets.token_urlsafe(32)
     ACTIVE_SESSIONS[token] = matched_user["id"]
@@ -521,6 +682,59 @@ def auth_login(payload: PinLoginInput, response: Response):
         max_age=60 * 60 * 24 * max(1, min(30, max_age_days)),
     )
     return {"status": "ok", "user_id": matched_user["id"], "name": matched_user["name"]}
+
+
+@app.get("/api/recovery")
+def ledger_recovery_status():
+    try:
+        load_ledger()
+    except LedgerCorruptError:
+        return {
+            "status": "recovery_required",
+            "backups": list_ledger_backups(),
+        }
+    return {"status": "ok", "backups": []}
+
+
+@app.post("/api/recovery/restore")
+def restore_ledger_endpoint(
+    payload: LedgerRecoveryInput,
+    client_ip: str = Depends(_login_client_ip),
+):
+    recovery_keys = [("recovery_ip", client_ip), ("recovery_user", "user_1")]
+    retry_after = _login_retry_after(recovery_keys)
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        load_ledger()
+    except LedgerCorruptError:
+        pass
+    else:
+        raise HTTPException(status_code=409, detail="Defter geçerli; geri yükleme yapılmadı.")
+
+    try:
+        restore_ledger_backup(payload.backup_name, payload.pin)
+    except InvalidRecoveryPinError:
+        retry_after = _record_login_failure(recovery_keys)
+        if retry_after:
+            raise HTTPException(
+                status_code=429,
+                detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        raise HTTPException(status_code=401, detail="Yedek için hatalı PIN.")
+
+    _clear_login_failures(recovery_keys)
+    ACTIVE_SESSIONS.clear()
+    return {
+        "status": "ok",
+        "message": "Yedek doğrulandı ve geri yüklendi. Lütfen yeniden giriş yapın.",
+    }
 
 
 @app.post("/api/auth/logout")
@@ -1435,23 +1649,67 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
             raise HTTPException(status_code=409, detail="Bu dönem için zaten eklendi.")
         amount = payload.amount or float(rec["amount"])
         if rec["kind"] == "expense":
-            add_expense(ExpenseItemCreate(
+            item = ExpenseItemCreate(
                 date=date_str, merchant=rec.get("merchant") or rec["title"], item_name=rec["title"],
                 category=rec.get("category") or "Diğer", unit_price=amount, total_price=amount,
                 payment_method=rec.get("payment_method", "Kredi Kartı"), expense_scope=rec.get("expense_scope", "ortak"),
-                notes=rec.get("notes", ""), card_id=rec.get("card_id") or None), user_id)
+                notes=rec.get("notes", ""), card_id=rec.get("card_id") or None)
+            new_item = {
+                "id": f"exp_{uuid.uuid4().hex[:8]}",
+                "receipt_id": item.receipt_id or "",
+                "date": item.date,
+                "merchant": item.merchant,
+                "merchant_tag": normalize_merchant_tag(item.merchant),
+                "item_name": item.item_name,
+                "category": item.category,
+                "quantity": item.quantity,
+                "unit_price": round(item.unit_price, 2),
+                "total_price": round(item.total_price if item.total_price is not None else item.quantity * item.unit_price, 2),
+                "payment_method": item.payment_method,
+                "expense_scope": item.expense_scope,
+                "paid_by": item.paid_by or user_id,
+                "is_tas_ocagi": item.is_tas_ocagi,
+                "is_bag": item.is_bag,
+                "image_filename": item.image_filename or "",
+                "notes": item.notes,
+                "card_id": item.card_id or "",
+                "created_at": datetime.now().isoformat(),
+            }
+            if bool(ledger.get("settings", {}).get("enforce_special_rules", True)):
+                enforce_bill_and_special_rules(new_item)
+            ledger["expenses"].insert(0, new_item)
         elif rec["kind"] == "income":
-            add_income(IncomeCreate(date=date_str, title=rec["title"], category=rec.get("category") or "Diğer Gelir",
-                                    amount=amount, notes=rec.get("notes", "")), user_id)
+            item = IncomeCreate(date=date_str, title=rec["title"], category=rec.get("category") or "Diğer Gelir",
+                                amount=amount, notes=rec.get("notes", ""))
+            ledger["incomes"].insert(0, {
+                "id": f"inc_{uuid.uuid4().hex[:8]}",
+                "user_id": user_id,
+                "date": item.date,
+                "title": item.title,
+                "category": item.category,
+                "amount": round(item.amount, 2),
+                "gross_earned": round(item.gross_earned, 2) if item.gross_earned is not None else None,
+                "payroll_deduction": round(item.payroll_deduction, 2) if item.payroll_deduction is not None else None,
+                "notes": item.notes,
+                "created_at": datetime.now().isoformat(),
+            })
         else:
-            add_bank_deduction(BankDeductionCreate(date=date_str, title=rec["title"],
-                                                   category=rec.get("category") or "Banka Kesintisi / Masraf",
-                                                   bank_name=rec.get("bank_name", ""), amount=amount,
-                                                   notes=rec.get("notes", "")), user_id)
-        ledger = load_ledger()  # kayıt yukarıda yazıldı; şimdi dönemi işaretle
-        for r in ledger.get("recurring", []):
-            if r.get("id") == rec_id:
-                r.setdefault("applied_cycles", []).append(cycle)
+            item = BankDeductionCreate(date=date_str, title=rec["title"],
+                                       category=rec.get("category") or "Banka Kesintisi / Masraf",
+                                       bank_name=rec.get("bank_name", ""), amount=amount,
+                                       notes=rec.get("notes", ""))
+            ledger["bank_deductions"].insert(0, {
+                "id": f"ded_{uuid.uuid4().hex[:8]}",
+                "user_id": user_id,
+                "date": item.date,
+                "title": item.title,
+                "category": item.category,
+                "bank_name": item.bank_name,
+                "amount": round(item.amount, 2),
+                "notes": item.notes,
+                "created_at": datetime.now().isoformat(),
+            })
+        rec.setdefault("applied_cycles", []).append(cycle)
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
@@ -1723,16 +1981,30 @@ async def parse_uploaded_pdf(
     if file is not None and file.filename:
         safe_orig = Path(file.filename).name
         filename = safe_orig
-        content = await file.read()
+        extension = Path(safe_orig).suffix.lower()
+        if extension not in {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+            raise HTTPException(status_code=415, detail="Desteklenmeyen dosya türü.")
+
+        content = bytearray()
+        while chunk := await file.read(min(64 * 1024, MAX_UPLOAD_BYTES + 1 - len(content))):
+            content.extend(chunk)
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Dosya boyut sınırını aşıyor.")
+        content = bytes(content)
+        try:
+            await run_in_threadpool(validate_uploaded_content, extension, content)
+        except UploadLimitExceededError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except UploadValidationError as exc:
+            raise HTTPException(status_code=415, detail=str(exc)) from exc
+
         prefix = "u2_" if user_id != "user_1" else ""
         saved_name = f"{prefix}{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}_{safe_orig}"
         save_path = UPLOADS_DIR / saved_name
-        await run_in_threadpool(save_path.write_bytes, content)
 
-        lower_fn = safe_orig.lower()
-        if lower_fn.endswith(".pdf"):
+        if extension == ".pdf":
             extracted_text = await run_in_threadpool(extract_text_from_pdf, content)
-        elif lower_fn.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
+        else:
             saved_image_filename = saved_name
             st = (await run_in_threadpool(load_ledger)).get("settings", {})
             extracted_text = await run_in_threadpool(
@@ -1742,8 +2014,6 @@ async def parse_uploaded_pdf(
                 auto_rotate=bool(st.get("ocr_auto_rotate", True)),
                 target_short_edge=int(st.get("ocr_target_short_edge", 1200) or 1200),
             )
-        else:
-            extracted_text = content.decode("utf-8", errors="ignore")
 
     if raw_text and raw_text.strip():
         extracted_text = f"{extracted_text}\n{raw_text}".strip()
@@ -1755,6 +2025,12 @@ async def parse_uploaded_pdf(
         )
 
     parsed = parse_receipt_or_statement_text(extracted_text, default_date or "")
+    if file is not None and file.filename:
+        try:
+            await run_in_threadpool(save_path.write_bytes, content)
+        except Exception:
+            save_path.unlink(missing_ok=True)
+            raise
     parsed["filename"] = filename
     parsed["image_filename"] = saved_image_filename
     return parsed

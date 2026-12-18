@@ -1,11 +1,105 @@
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+from PIL import Image
+from pypdf import PdfWriter
+
 import app as defterdar_app
+import pdf_parser
 import storage
 from pdf_parser import parse_receipt_or_statement_text
+
+
+class ParsePdfUploadValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="defterdar_upload_test_"))
+        self.uploads_dir = self.tmp_dir / "uploads"
+        self.uploads_dir.mkdir()
+        self.uploads_patcher = patch.object(defterdar_app, "UPLOADS_DIR", self.uploads_dir)
+        self.ledger_patcher = patch.object(
+            defterdar_app, "load_ledger", return_value={"settings": {}}
+        )
+        self.uploads_patcher.start()
+        self.ledger_patcher.start()
+        self.original_overrides = defterdar_app.app.dependency_overrides.copy()
+        defterdar_app.app.dependency_overrides[defterdar_app.get_current_user_id] = (
+            lambda: "user_1"
+        )
+        self.client = TestClient(defterdar_app.app)
+
+    def tearDown(self):
+        self.client.close()
+        defterdar_app.app.dependency_overrides.clear()
+        defterdar_app.app.dependency_overrides.update(self.original_overrides)
+        self.ledger_patcher.stop()
+        self.uploads_patcher.stop()
+        for path in self.tmp_dir.iterdir():
+            if path.is_dir():
+                import shutil
+
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        self.tmp_dir.rmdir()
+
+    @staticmethod
+    def _png(size=(2, 2)):
+        output = io.BytesIO()
+        Image.new("RGB", size).save(output, format="PNG")
+        return output.getvalue()
+
+    @staticmethod
+    def _pdf(page_count):
+        writer = PdfWriter()
+        for _ in range(page_count):
+            writer.add_blank_page(width=72, height=72)
+        output = io.BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    def _upload(self, filename, content):
+        return self.client.post(
+            "/api/parse-pdf",
+            files={"file": (filename, content)},
+        )
+
+    def test_unsupported_extension_is_rejected_without_saving(self):
+        response = self._upload("receipt.txt", b"receipt text")
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_upload_over_byte_limit_is_rejected_without_saving(self):
+        with patch.object(defterdar_app, "MAX_UPLOAD_BYTES", 8):
+            response = self._upload("receipt.png", self._png())
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_pdf_over_page_limit_is_rejected_without_saving(self):
+        with patch.object(pdf_parser, "MAX_PDF_PAGES", 1):
+            response = self._upload("receipt.pdf", self._pdf(2))
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_image_over_pixel_limit_is_rejected_without_saving(self):
+        with patch.object(pdf_parser, "MAX_IMAGE_PIXELS", 4):
+            response = self._upload("receipt.png", self._png((3, 2)))
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_extension_and_file_signature_must_match(self):
+        response = self._upload("receipt.png", b"%PDF-1.7")
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_parse_failure_does_not_leave_uploaded_file(self):
+        with patch.object(defterdar_app, "extract_text_from_image", return_value=""):
+            response = self._upload("receipt.png", self._png())
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
 
 
 class TestReceiptOcrParser(unittest.TestCase):
