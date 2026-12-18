@@ -28,9 +28,13 @@ from accounting import (
     is_shared_visible_expense,
 )
 from pdf_parser import (
+    MAX_UPLOAD_BYTES,
+    UploadLimitExceededError,
+    UploadValidationError,
     extract_text_from_image,
     extract_text_from_pdf,
     parse_receipt_or_statement_text,
+    validate_uploaded_content,
 )
 from rules import enforce_bill_and_special_rules, normalize_merchant_tag
 from settings_schema import (
@@ -1974,16 +1978,30 @@ async def parse_uploaded_pdf(
     if file is not None and file.filename:
         safe_orig = Path(file.filename).name
         filename = safe_orig
-        content = await file.read()
+        extension = Path(safe_orig).suffix.lower()
+        if extension not in {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+            raise HTTPException(status_code=415, detail="Desteklenmeyen dosya türü.")
+
+        content = bytearray()
+        while chunk := await file.read(min(64 * 1024, MAX_UPLOAD_BYTES + 1 - len(content))):
+            content.extend(chunk)
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Dosya boyut sınırını aşıyor.")
+        content = bytes(content)
+        try:
+            await run_in_threadpool(validate_uploaded_content, extension, content)
+        except UploadLimitExceededError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except UploadValidationError as exc:
+            raise HTTPException(status_code=415, detail=str(exc)) from exc
+
         prefix = "u2_" if user_id != "user_1" else ""
         saved_name = f"{prefix}{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}_{safe_orig}"
         save_path = UPLOADS_DIR / saved_name
-        await run_in_threadpool(save_path.write_bytes, content)
 
-        lower_fn = safe_orig.lower()
-        if lower_fn.endswith(".pdf"):
+        if extension == ".pdf":
             extracted_text = await run_in_threadpool(extract_text_from_pdf, content)
-        elif lower_fn.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
+        else:
             saved_image_filename = saved_name
             st = (await run_in_threadpool(load_ledger)).get("settings", {})
             extracted_text = await run_in_threadpool(
@@ -1993,8 +2011,6 @@ async def parse_uploaded_pdf(
                 auto_rotate=bool(st.get("ocr_auto_rotate", True)),
                 target_short_edge=int(st.get("ocr_target_short_edge", 1200) or 1200),
             )
-        else:
-            extracted_text = content.decode("utf-8", errors="ignore")
 
     if raw_text and raw_text.strip():
         extracted_text = f"{extracted_text}\n{raw_text}".strip()
@@ -2006,6 +2022,12 @@ async def parse_uploaded_pdf(
         )
 
     parsed = parse_receipt_or_statement_text(extracted_text, default_date or "")
+    if file is not None and file.filename:
+        try:
+            await run_in_threadpool(save_path.write_bytes, content)
+        except Exception:
+            save_path.unlink(missing_ok=True)
+            raise
     parsed["filename"] = filename
     parsed["image_filename"] = saved_image_filename
     return parsed

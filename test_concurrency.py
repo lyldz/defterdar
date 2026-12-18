@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import accounting
 import app as defterdar_app
@@ -471,7 +472,9 @@ class LedgerConcurrencyTests(unittest.TestCase):
             holder.start()
             lock_acquired.wait(timeout=2.0)
 
-            upload = UploadFile(filename="fis.jpg", file=io.BytesIO(b"\xff\xd8\xff\xe0FAKEJPG"))
+            image_buffer = io.BytesIO()
+            Image.new("RGB", (2, 2)).save(image_buffer, format="JPEG")
+            upload = UploadFile(filename="fis.jpg", file=io.BytesIO(image_buffer.getvalue()))
             ticks = 0
 
             async def ticker():

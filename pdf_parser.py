@@ -1,5 +1,6 @@
 import io
 import re
+import warnings
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +30,60 @@ except ImportError:
     ImageFilter = None
     ImageOps = None
     pytesseract = None
+
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 50
+MAX_IMAGE_PIXELS = 40_000_000
+
+
+class UploadValidationError(ValueError):
+    pass
+
+
+class UploadLimitExceededError(UploadValidationError):
+    pass
+
+
+def validate_uploaded_content(extension: str, content: bytes) -> None:
+    if extension == ".pdf":
+        if b"%PDF-" not in content[:1024] or PdfReader is None:
+            raise UploadValidationError("Geçersiz PDF dosyası.")
+        try:
+            page_count = len(PdfReader(io.BytesIO(content)).pages)
+        except Exception as exc:
+            raise UploadValidationError("Geçersiz PDF dosyası.") from exc
+        if page_count > MAX_PDF_PAGES:
+            raise UploadLimitExceededError("PDF sayfa sınırını aşıyor.")
+        return
+
+    expected_formats = {
+        ".jpg": "JPEG",
+        ".jpeg": "JPEG",
+        ".png": "PNG",
+        ".webp": "WEBP",
+        ".bmp": "BMP",
+    }
+    expected_format = expected_formats.get(extension)
+    if expected_format is None or Image is None:
+        raise UploadValidationError("Desteklenmeyen dosya türü.")
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format != expected_format:
+                    raise UploadValidationError("Dosya içeriği uzantısıyla eşleşmiyor.")
+                pixel_count = image.width * image.height * getattr(image, "n_frames", 1)
+                if pixel_count > MAX_IMAGE_PIXELS:
+                    raise UploadLimitExceededError("Görsel piksel sınırını aşıyor.")
+                image.verify()
+    except UploadValidationError:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise UploadLimitExceededError("Görsel piksel sınırını aşıyor.") from exc
+    except Exception as exc:
+        raise UploadValidationError("Geçersiz görsel dosyası.") from exc
 
 
 
