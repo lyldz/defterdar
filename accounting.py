@@ -576,6 +576,10 @@ def compute_summary(
             })
 
     total_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes), 2)
+    # Tarihi henüz gelmemiş gelir, tarihi gelene kadar kalan paraya (cüzdana) katılmaz.
+    wallet_income = round(
+        sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "") <= today_str), 2
+    )
     monthly_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
 
     total_deductions = round(sum(float(d.get("amount", 0)) for d in visible_deductions), 2)
@@ -647,7 +651,7 @@ def compute_summary(
             "credit_card_cycle_spend": 0.0,
         }
     else:
-        total_inflow = round(opening_balance + total_income, 2)
+        total_inflow = round(opening_balance + wallet_income, 2)
         total_cash_outflow = round(
             total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
             2,
