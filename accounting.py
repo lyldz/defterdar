@@ -662,8 +662,9 @@ def compute_summary(
             "credit_card_cycle_spend": cycle_stats["cycle_card_expenses"],
         }
 
-    # Is today cycle_start_day or +1 (and morning closing banner setting is enabled)?
-    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True)) and (now.day in (c_day, c_day + 1))
+    # Dönem başı uyarısı tarihe bağlı değil: ayar açıksa gönderilir; istemci, son görülen/kapatılan
+    # dönemle previous_closing.cycle_end'i karşılaştırıp gösterip göstermeyeceğine karar verir.
+    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True))
 
     if is_restricted:
         vis_by_receipt: Dict[str, List[Dict[str, Any]]] = {}

@@ -168,6 +168,7 @@ data class CycleOption(
 
 data class PreviousClosing(
     val cycleLabel: String = "",
+    val cycleEnd: String = "",
     val cycleTotal: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
@@ -439,6 +440,7 @@ object DefterdarApi {
             val prevClosing = prevObj?.let {
                 PreviousClosing(
                     cycleLabel = it.optString("cycle_label", ""),
+                    cycleEnd = it.optString("cycle_end", ""),
                     cycleTotal = it.optDouble("cycle_total", 0.0),
                     cycleOrtak = it.optDouble("cycle_ortak_total", 0.0),
                     cycleSahsi = it.optDouble("cycle_sahsi_total", 0.0),
