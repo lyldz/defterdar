@@ -1,14 +1,10 @@
 package com.example.defterdar.ui
 
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.GregorianCalendar
 import java.util.Locale
 
 /** Telefonun kendi hesapladığı dönem penceresi (sunucudaki get_15_to_14_cycle ile aynı kural). */
 data class CycleWindow(val start: String, val end: String, val label: String)
-
-internal fun todayIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 private fun daysInMonth(year: Int, month: Int): Int =
     GregorianCalendar(year, month - 1, 1).getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
