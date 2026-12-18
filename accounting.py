@@ -318,6 +318,38 @@ def _compute_cycle_stats(
     }
 
 
+def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str]) -> None:
+    """Reseal existing closed cycles whose totals may have changed after an expense edit."""
+    dates = [d for d in affected_dates if isinstance(d, str) and len(d) == 10]
+    if not dates:
+        return
+
+    settings = ledger.get("settings", {})
+    users = settings.get("users", [])
+    enforce_rules = bool(settings.get("enforce_special_rules", True))
+    expenses = [
+        enforce_bill_and_special_rules(copy.deepcopy(e)) if enforce_rules else copy.deepcopy(e)
+        for e in ledger.get("expenses", [])
+    ]
+    incomes = copy.deepcopy(ledger.get("incomes", []))
+    deductions = copy.deepcopy(ledger.get("bank_deductions", []))
+    cards = copy.deepcopy(ledger.get("credit_cards", []))
+    hand_debts = copy.deepcopy(ledger.get("hand_debts", []))
+    settlements = copy.deepcopy(ledger.get("settlements", []))
+
+    for closing in load_all_closings():
+        cycle_start = closing.get("cycle_start", "")
+        cycle_end = closing.get("cycle_end", "")
+        if not cycle_start or not cycle_end or not any(cycle_start <= d <= cycle_end for d in dates):
+            continue
+        revised = _compute_cycle_stats(
+            expenses, incomes, deductions, cards, hand_debts, settlements, users,
+            cycle_start, cycle_end, closing.get("cycle_label", ""),
+        )
+        revised["closed_at"] = closing.get("closed_at", "")
+        save_closing_snapshot(cycle_end, revised, reseal=True)
+
+
 def compute_summary(
     ledger: Dict[str, Any],
     selected_cycle_start: Optional[str] = None,

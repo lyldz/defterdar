@@ -26,6 +26,7 @@ from accounting import (
     format_month_label,
     get_15_to_14_cycle,
     is_shared_visible_expense,
+    refresh_closing_snapshots,
 )
 from pdf_parser import (
     MAX_UPLOAD_BYTES,
@@ -931,6 +932,7 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
         ledger = load_ledger()
         for e in ledger.get("expenses", []):
             if e.get("id") == item_id:
+                original_date = e.get("date", "")
                 enforce_rules = bool(ledger.get("settings", {}).get("enforce_special_rules", True))
                 # Kullanıcının ekranda gördüğü kategori (okuma sırasında kurallar uygulanır)
                 shown_category = (enforce_bill_and_special_rules(dict(e)) if enforce_rules else e).get("category")
@@ -977,6 +979,7 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
                     enforce_bill_and_special_rules(e)
                 _sync_receipt(ledger, e.get("receipt_id", ""))
                 save_ledger(ledger)
+                refresh_closing_snapshots(ledger, [original_date, e.get("date", "")])
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": e, "summary": summary}
         raise HTTPException(status_code=404, detail="Harcama kalemi bulunamadı.")
