@@ -390,6 +390,55 @@ def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str])
         save_closing_snapshot(cycle_end, revised, reseal=True)
 
 
+def seal_missing_closings(ledger: Dict[str, Any], ref_now: Optional[datetime] = None) -> List[str]:
+    """Bitmiş ama kapanış kaydı olmayan dönemleri kapat (ekran açılmasa da).
+
+    Hareketi olan (harcama, gelir veya banka kesintisi) her geçmiş dönem için kayıt oluşturur;
+    mevcut kayıtlara dokunmaz. Kapatılan dönemlerin bitiş tarihlerini döndürür.
+    """
+    settings = ledger.get("settings", {})
+    if not bool(settings.get("auto_closing_snapshot", True)):
+        return []
+    now = ref_now or datetime.now()
+    c_day = int(settings.get("cycle_start_day", 15) or 15)
+    cur_start, _, _ = get_15_to_14_cycle(now, cycle_start_day=c_day)
+
+    existing = {c.get("cycle_end") for c in load_all_closings()}
+    missing = [
+        c for c in list_available_cycles(ledger, now)
+        if c["end"] < cur_start and c["end"] not in existing
+    ]
+    if not missing:
+        return []
+
+    users = settings.get("users", [])
+    enforce_rules = bool(settings.get("enforce_special_rules", True))
+    expenses = [
+        enforce_bill_and_special_rules(copy.deepcopy(e)) if enforce_rules else copy.deepcopy(e)
+        for e in ledger.get("expenses", [])
+    ]
+    incomes = copy.deepcopy(ledger.get("incomes", []))
+    deductions = copy.deepcopy(ledger.get("bank_deductions", []))
+    cards = copy.deepcopy(ledger.get("credit_cards", []))
+    hand_debts = copy.deepcopy(ledger.get("hand_debts", []))
+    settlements = copy.deepcopy(ledger.get("settlements", []))
+    opening = float(settings.get("opening_balance", 0.0) or 0.0)
+
+    sealed: List[str] = []
+    for cyc in missing:
+        stats = _compute_cycle_stats(
+            expenses, incomes, deductions, cards, hand_debts, settlements, users,
+            cyc["start"], cyc["end"], cyc["label"], opening_balance=opening,
+        )
+        if not (stats["cycle_total"] > 0 or stats["cycle_income"] > 0 or stats["cycle_deductions"] > 0):
+            continue
+        next_day = (datetime.strptime(cyc["end"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+        stats["closed_at"] = f"{next_day}T00:05:00"
+        save_closing_snapshot(cyc["end"], stats)
+        sealed.append(cyc["end"])
+    return sealed
+
+
 def compute_summary(
     ledger: Dict[str, Any],
     selected_cycle_start: Optional[str] = None,
@@ -469,8 +518,7 @@ def compute_summary(
             opening_balance=opening_balance,
         )
         prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
-        if bool(settings.get("auto_closing_snapshot", True)) and today_str >= cur_start and (prev_closing_stats["cycle_total"] > 0 or prev_closing_stats["cycle_income"] > 0):
-            save_closing_snapshot(prev_e, prev_closing_stats)
+        seal_missing_closings(ledger, now)
 
     # Current/selected cycle stats
     cycle_stats = _compute_cycle_stats(

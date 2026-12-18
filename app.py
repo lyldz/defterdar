@@ -28,6 +28,7 @@ from accounting import (
     get_15_to_14_cycle,
     is_shared_visible_expense,
     refresh_closing_snapshots,
+    seal_missing_closings,
 )
 from pdf_parser import (
     MAX_UPLOAD_BYTES,
@@ -67,6 +68,16 @@ from storage import (
 )
 
 app = FastAPI(title="Defterdar v2.0 — Kişisel & Ortak Muhasebe Sistemi")
+
+
+@app.on_event("startup")
+def _seal_closings_on_startup() -> None:
+    """Sunucu kapalıyken biten dönemleri ekran açılmasını beklemeden kapat."""
+    try:
+        with ledger_lock():
+            seal_missing_closings(load_ledger())
+    except Exception:
+        logging.getLogger(__name__).exception("Açılışta eksik dönem kapanışları tamamlanamadı")
 
 
 @app.exception_handler(LedgerCorruptError)
