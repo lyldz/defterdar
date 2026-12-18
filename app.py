@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import pwd
 import re
@@ -252,6 +253,18 @@ def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") 
             status_code=422,
             detail=f"Geçersiz fiş tarihi ({field}): gelecekteki veya mantıksız yıl ({dt.year}) kaydedilemez.",
         )
+
+
+def _reseal_closings(ledger: Dict[str, Any], dates: List[str]) -> None:
+    """Etkilenen arşivlenmiş dönem kapanışlarını yeniden mühürle.
+
+    Ana kayıt zaten kaydedildiği için burada çıkan hata isteği başarısız saymamalı;
+    sadece loglanır (arşiv bir sonraki düzenlemede yeniden hesaplanır).
+    """
+    try:
+        refresh_closing_snapshots(ledger, dates)
+    except Exception:
+        logging.getLogger(__name__).exception("Kapanış arşivi yeniden mühürlenemedi")
 
 
 def _remove_by_id(ledger: Dict[str, Any], key: str, item_id: str, not_found: str) -> Dict[str, Any]:
@@ -917,6 +930,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
             )
         ledger["expenses"].insert(0, new_item)
         save_ledger(ledger)
+        _reseal_closings(ledger, [new_item["date"]])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
         return {"status": "ok", "item": new_item, "summary": summary}
 
@@ -979,7 +993,7 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
                     enforce_bill_and_special_rules(e)
                 _sync_receipt(ledger, e.get("receipt_id", ""))
                 save_ledger(ledger)
-                refresh_closing_snapshots(ledger, [original_date, e.get("date", "")])
+                _reseal_closings(ledger, [original_date, e.get("date", "")])
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": e, "summary": summary}
         raise HTTPException(status_code=404, detail="Harcama kalemi bulunamadı.")
@@ -1001,6 +1015,7 @@ def toggle_expense_scope(item_id: str, user_id: str = Depends(get_current_user_i
                         )
                 e["expense_scope"] = "sahsi" if e.get("expense_scope", "ortak") == "ortak" else "ortak"
                 save_ledger(ledger)
+                _reseal_closings(ledger, [e.get("date", "")])
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": e, "summary": summary}
         raise HTTPException(status_code=404, detail="Harcama kalemi bulunamadı.")
@@ -1017,6 +1032,7 @@ def delete_expense(item_id: str, user_id: str = Depends(get_current_user_id)):
             if a.get("expense_id") == item_id:  # aidat ödemesi silindi -> aidat yeniden ödenmemiş
                 a.update(status="unpaid", paid_date="", expense_id="")
         save_ledger(ledger)
+        _reseal_closings(ledger, [removed.get("date", "")])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
 
@@ -1109,6 +1125,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
         ledger["receipts"].insert(0, receipt_obj)
         ledger["expenses"] = created_items + ledger["expenses"]
         save_ledger(ledger)
+        _reseal_closings(ledger, sorted({x["date"] for x in created_items}))
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "receipt": receipt_obj, "items_added": len(created_items), "summary": summary}
 
