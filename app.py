@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from accounting import (
@@ -49,15 +49,57 @@ from storage import (
     CLOSINGS_DIR,
     DATA_FILE,
     UPLOADS_DIR,
+    InvalidLedgerBackupError,
+    InvalidRecoveryPinError,
+    LedgerBackupError,
+    LedgerCorruptError,
+    LedgerRestoreError,
     hash_pin,
     is_legacy_pin_hash,
     ledger_lock,
+    list_ledger_backups,
     load_ledger,
+    restore_ledger_backup,
     save_ledger,
     verify_pin,
 )
 
 app = FastAPI(title="Defterdar v2.0 — Kişisel & Ortak Muhasebe Sistemi")
+
+
+@app.exception_handler(LedgerCorruptError)
+def ledger_corrupt_error_handler(_request: Request, _exc: LedgerCorruptError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Defter dosyası bozuk; veriler değiştirilmedi. "
+                "Kurtarma seçenekleri için /api/recovery adresini kullanın."
+            )
+        },
+    )
+
+
+@app.exception_handler(LedgerBackupError)
+def ledger_backup_error_handler(_request: Request, _exc: LedgerBackupError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Günlük yedek oluşturulamadı; mevcut defter değiştirilmedi."},
+    )
+
+
+@app.exception_handler(LedgerRestoreError)
+def ledger_restore_error_handler(_request: Request, _exc: LedgerRestoreError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(_exc)},
+    )
+
+
+@app.exception_handler(InvalidLedgerBackupError)
+def invalid_ledger_backup_error_handler(_request: Request, _exc: InvalidLedgerBackupError):
+    return JSONResponse(status_code=400, content={"detail": str(_exc)})
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -287,6 +329,11 @@ class SecuritySettingsUpdate(BaseModel):
 
 class SettingsImportInput(BaseModel):
     raw_json: str
+
+
+class LedgerRecoveryInput(BaseModel):
+    backup_name: str = Field(max_length=100)
+    pin: str = Field(max_length=128)
 
 
 class ExpenseItemCreate(BaseModel):
@@ -634,6 +681,59 @@ def auth_login(
         max_age=60 * 60 * 24 * max(1, min(30, max_age_days)),
     )
     return {"status": "ok", "user_id": matched_user["id"], "name": matched_user["name"]}
+
+
+@app.get("/api/recovery")
+def ledger_recovery_status():
+    try:
+        load_ledger()
+    except LedgerCorruptError:
+        return {
+            "status": "recovery_required",
+            "backups": list_ledger_backups(),
+        }
+    return {"status": "ok", "backups": []}
+
+
+@app.post("/api/recovery/restore")
+def restore_ledger_endpoint(
+    payload: LedgerRecoveryInput,
+    client_ip: str = Depends(_login_client_ip),
+):
+    recovery_keys = [("recovery_ip", client_ip), ("recovery_user", "user_1")]
+    retry_after = _login_retry_after(recovery_keys)
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        load_ledger()
+    except LedgerCorruptError:
+        pass
+    else:
+        raise HTTPException(status_code=409, detail="Defter geçerli; geri yükleme yapılmadı.")
+
+    try:
+        restore_ledger_backup(payload.backup_name, payload.pin)
+    except InvalidRecoveryPinError:
+        retry_after = _record_login_failure(recovery_keys)
+        if retry_after:
+            raise HTTPException(
+                status_code=429,
+                detail="Çok fazla hatalı PIN denemesi. Lütfen daha sonra tekrar deneyin.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        raise HTTPException(status_code=401, detail="Yedek için hatalı PIN.")
+
+    _clear_login_failures(recovery_keys)
+    ACTIVE_SESSIONS.clear()
+    return {
+        "status": "ok",
+        "message": "Yedek doğrulandı ve geri yüklendi. Lütfen yeniden giriş yapın.",
+    }
 
 
 @app.post("/api/auth/logout")

@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.ui.components.DefterdarLoadingSkeleton
@@ -75,7 +76,20 @@ import com.example.defterdar.ui.viewmodel.DefterdarViewModel
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdatePhase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal suspend fun repeatCycleCheckWhileStarted(lifecycle: Lifecycle, check: () -> Unit) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (true) {
+            delay(60_000)
+            check()
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,6 +170,17 @@ fun DefterdarApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lifecycleOwner, ui.isUnlocked, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd) {
+        if (ui.isUnlocked && ui.selectedCycleStart == null) {
+            repeatCycleCheckWhileStarted(lifecycleOwner.lifecycle) {
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                if (shouldRefreshCycle(today, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd)) {
+                    vm.refreshLedger()
+                }
+            }
+        }
     }
 
     suspend fun editRecord(path: String, body: Map<String, Any>): Boolean {

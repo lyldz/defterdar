@@ -110,7 +110,7 @@ fun ReceiptScannerSection(
                 draft.parsedMerchant = pr.merchant
                 draft.parsedDate = sanitizeReceiptDate(pr.date, todayIso())
                 if (pr.items.isEmpty()) {
-                    draft.parseError = "Fişten otomatik ürün satırı ayıklanamadı. Manuel harcama olarak ekleyebilirsiniz."
+                    draft.parseError = "Fişten otomatik ürün satırı ayıklanamadı. Satırları aşağıdan ekleyebilirsiniz."
                 }
             }.onFailure { err ->
                 draft.parseError = err.message ?: "Fiş okunamadı."
@@ -229,7 +229,7 @@ fun ReceiptScannerSection(
             )
         }
 
-        if (draft.parsedResult != null && draft.parsedItems.isNotEmpty()) {
+        if (draft.parsedResult != null) {
             HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
 
             val pr = draft.parsedResult
@@ -427,7 +427,7 @@ fun ReceiptScannerSection(
                         }
                     }
                 },
-                enabled = !isSaving,
+                enabled = !isSaving && draft.parsedItems.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
                 shape = DefterdarCorners.CardShape,
                 modifier = Modifier.fillMaxWidth().height(DefterdarSurface.MinTouchTarget)
@@ -536,6 +536,7 @@ fun ReceiptScannerSection(
                                 .put("is_bag", newName.lowercase(Locale.forLanguageTag("tr-TR")).contains("poşet"))
                             draft.parsedItems = draft.parsedItems + obj
                             draft.previewVersion++
+                            draft.parseError = ""
                             showAddOcrDialog = false
                         }
                     },
