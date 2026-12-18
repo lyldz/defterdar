@@ -1728,6 +1728,7 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
             })
         rec.setdefault("applied_cycles", []).append(cycle)
         save_ledger(ledger)
+        _reseal_closings(ledger, [date_str])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
 
@@ -1825,6 +1826,7 @@ def mark_aidat_paid(aidat_id: str, user_id: str = Depends(get_current_user_id)):
                 }
                 ledger["expenses"].insert(0, exp_obj)
                 save_ledger(ledger)
+                _reseal_closings(ledger, [today_str])
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": a, "summary": summary}
         raise HTTPException(status_code=404, detail="Aidat kaydı bulunamadı.")

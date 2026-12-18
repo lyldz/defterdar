@@ -88,6 +88,40 @@ class ClosingResealTests(unittest.TestCase):
         self.assertEqual(closing["cycle_total"], 125.0)
         self.assertEqual(closing["revision"], initial.get("revision", 1) + 1)
 
+    def test_recurring_apply_reseals(self):
+        _, initial = self._seed_archive()
+        defterdar_app.add_recurring(
+            defterdar_app.RecurringCreate(kind="expense", title="Abonelik", amount=40.0, category="Market"),
+            user_id="user_1",
+        )
+        rec_id = storage.load_ledger()["recurring"][0]["id"]
+        defterdar_app.apply_recurring(rec_id, defterdar_app.RecurringApply(date=self.old_date), user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_total"], 140.0)
+        self.assertEqual(closing["revision"], initial.get("revision", 1) + 1)
+
+    def test_recurring_income_apply_reseals(self):
+        _, initial = self._seed_archive()
+        defterdar_app.add_recurring(
+            defterdar_app.RecurringCreate(kind="income", title="Kira", amount=300.0),
+            user_id="user_1",
+        )
+        rec_id = storage.load_ledger()["recurring"][0]["id"]
+        defterdar_app.apply_recurring(rec_id, defterdar_app.RecurringApply(date=self.old_date), user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_income"], 300.0)
+        self.assertEqual(closing["revision"], initial.get("revision", 1) + 1)
+
+    def test_aidat_pay_requests_reseal_for_payment_date(self):
+        self._seed_archive()
+        added = defterdar_app.add_aidat_month(
+            defterdar_app.AidatCreate(month_key="2026-01", amount=500.0), user_id="user_1"
+        )["item"]
+        with patch.object(defterdar_app, "refresh_closing_snapshots") as refresh:
+            defterdar_app.mark_aidat_paid(added["id"], user_id="user_1")
+        refresh.assert_called_once()
+        self.assertEqual(refresh.call_args.args[1], [datetime.now().strftime("%Y-%m-%d")])
+
     def test_current_cycle_expense_does_not_reseal(self):
         _, initial = self._seed_archive()
         self._add(date=datetime.now().date().isoformat())
