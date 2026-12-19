@@ -136,6 +136,46 @@ class ParsePdfUploadValidationTests(unittest.TestCase):
         self.assertEqual(list(self.uploads_dir.iterdir()), [])
 
 
+class OcrResizeBoundTests(unittest.TestCase):
+    @staticmethod
+    def _png_bytes(size):
+        output = io.BytesIO()
+        Image.new("RGB", size, "white").save(output, format="PNG")
+        return output.getvalue()
+
+    def _ocr_input_sizes(self, size):
+        seen = []
+
+        def fake_ocr(image, *args, **kwargs):
+            seen.append(image.size)
+            return ""
+
+        with patch.object(pdf_parser.pytesseract, "image_to_string", side_effect=fake_ocr):
+            pdf_parser.extract_text_from_image(
+                self._png_bytes(size), auto_crop=False, auto_rotate=False
+            )
+        return seen
+
+    def test_elongated_image_resize_stays_within_output_budget(self):
+        sizes = self._ocr_input_sizes((1, 1000))
+        self.assertTrue(sizes)
+        for width, height in sizes:
+            self.assertLessEqual(width * height, pdf_parser.MAX_OCR_OUTPUT_PIXELS)
+
+    def test_resize_scale_is_not_reduced_within_budget(self):
+        scale = pdf_parser._bounded_resize_scale(1000, 2000, 1.2)
+        self.assertEqual(scale, 1.2)
+
+    def test_resize_scale_is_reduced_to_fit_budget(self):
+        scale = pdf_parser._bounded_resize_scale(1, 1000, 1200.0)
+        self.assertLessEqual(1 * 1000 * scale * scale, pdf_parser.MAX_OCR_OUTPUT_PIXELS * 1.0001)
+        self.assertLess(scale, 1200.0)
+
+    def test_normal_receipt_is_still_resized_to_target_short_edge(self):
+        sizes = self._ocr_input_sizes((600, 1500))
+        self.assertEqual(sizes[0][0], 1200)
+
+
 class TestReceiptOcrParser(unittest.TestCase):
     def test_weighted_produce_discount_and_bag_lines(self):
         sample = """
