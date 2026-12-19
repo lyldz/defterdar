@@ -79,7 +79,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.24"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.25"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
@@ -105,14 +105,12 @@ jobs:
         with:
           name: "Defterdar ${{ github.ref_name }}"
           body: |
-            Dönem hesapları ve uyarılar yenilendi. Üstüne kurulur.
+            Aidat ve kart borcu ekranları düzeltildi. Üstüne kurulur.
 
-            - Kalan para artık "devreden bakiye" ve "bu dönem" olarak ayrı gösteriliyor.
-            - Biten dönemler sunucuda kendiliğinden kapanıyor; yalnızca banka kesintisi olan dönemler de dahil.
-            - Dönem kapanış uyarısı artık siz "Kapat" diyene kadar görünüyor, yalnızca 15-16. günlerde değil.
-            - Eski döneme ait veri gösterildiğinde uyarı çıkıyor; takılı kalan dönem seçimi güncel döneme dönüyor.
-            - İleri tarihli gelir, tarihi gelene kadar kalan paraya katılmıyor.
-            - Önceki dönem kartında "Şahsi" toplamı gösteriliyor.
-            - Kamera ile çekilen JPEG (MPO) fotoğraflar yükleniyor; büyük fotoğraflarda okuma boyutu sınırlandı.
+            - Bina Aidatı bölümündeki "+ Ekle" artık Aidat formunu açıyor; ay ve aylık tutar hazır geliyor.
+            - Aidat kaydına Vodafone formundaki notun gizlice eklenmesi düzeltildi.
+            - Genel bakışta "Kart borcu çıkınca kalan" satırı eklendi; ayrıntılarda "Kalan kart borcu" görünüyor.
+            - Ortak hesaplaşma bakiyesi ekranda doğru gösteriliyor.
+            - Önceki sürümdeki dönem düzeltmeleri aynen duruyor.
           files: defterdar-*.apk
           make_latest: true
