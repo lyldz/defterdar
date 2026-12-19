@@ -85,7 +85,8 @@ class FilteredSummaryTest {
     fun computeExpenseFilterSummary_sumsOrtakItemsWithoutCycleDates() {
         val items = listOf(
             sampleExpense("1", 120.50, "ortak", "2026-10-01"),
-            sampleExpense("2", 79.50, "ortak", "2026-12-10")
+            sampleExpense("2", 79.50, "ortak", "2026-12-10"),
+            sampleExpense("3", 999.0, "sahsi", "2026-12-10")
         )
         val summary = computeExpenseFilterSummary(items, scopeFilter = "ortak")
         assertEquals("Ortak Ev", summary.label)
@@ -97,6 +98,24 @@ class FilteredSummaryTest {
         assertTrue(text.startsWith("Ortak Ev: "))
         assertFalse(text.contains("Bu dönem"))
         assertTrue(text.contains("200,00"))
+        assertTrue(text.endsWith("· 2 işlem"))
+    }
+
+    @Test
+    fun computeExpenseFilterSummary_sumsOnlySahsiItems() {
+        val items = listOf(
+            sampleExpense("1", 75.25, "sahsi", "2026-12-10"),
+            sampleExpense("2", 24.75, "sahsi", "2026-12-11"),
+            sampleExpense("3", 500.0, "ortak", "2026-12-10")
+        )
+        val summary = computeExpenseFilterSummary(items, scopeFilter = "sahsi")
+        assertEquals("Şahsi", summary.label)
+        assertEquals(100.0, summary.total, 0.0001)
+        assertEquals(2, summary.count)
+
+        val text = formatExpenseFilterSummary(summary, privacyMode = false, currency = "TRY")
+        assertTrue(text.startsWith("Şahsi: "))
+        assertTrue(text.contains("100,00"))
         assertTrue(text.endsWith("· 2 işlem"))
     }
 

@@ -59,7 +59,12 @@ fun computeExpenseFilterSummary(
         else -> "Tümü"
     }
     val scoped = cycleStart.isNotBlank() && cycleEnd.isNotBlank()
-    val inRange = if (scoped) items.filter { isDateInCycle(it.date, cycleStart, cycleEnd) } else items
+    val inRange = items.filter { item ->
+        val matchScope = scopeFilter.isEmpty() || item.expenseScope == scopeFilter
+        val matchPhoto = !onlyWithPhoto || item.receiptPhotoFilename.isNotBlank()
+        val matchCycle = !scoped || isDateInCycle(item.date, cycleStart, cycleEnd)
+        matchScope && matchPhoto && matchCycle
+    }
     return ExpenseFilterSummary(
         label = label,
         total = inRange.sumOf { it.totalPrice },
