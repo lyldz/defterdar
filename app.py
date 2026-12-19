@@ -508,6 +508,9 @@ class CreditCardUpdate(BaseModel):
     min_payment: Optional[float] = Field(default=None, ge=0)
     due_date: Optional[str] = None
     notes: Optional[str] = None
+    # True ise girilen tutar yeni bir ekstredir: önceki ekstrenin ödemeleri arşive taşınır.
+    # Varsayılan False: tutar yalnızca düzeltilir, ödemeler kartta kalır.
+    new_statement: bool = False
 
 
 class HandDebtUpdate(BaseModel):
@@ -1334,13 +1337,16 @@ def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = D
         ledger = load_ledger()
         old_card = next((c for c in ledger.get("credit_cards", []) if c.get("id") == card_id), None)
         old_statement = round(float((old_card or {}).get("statement_debt", 0) or 0), 2)
-        card = _update_by_id(ledger, "credit_cards", card_id, payload, "Kredi kartı kaydı bulunamadı.", ("due_date",))
+        is_new_statement = bool(payload.new_statement)
+        # new_statement bir kayıt alanı değil, yalnızca işlemin niyetidir; karta yazılmasın.
+        card = _update_by_id(ledger, "credit_cards", card_id, payload.model_copy(update={"new_statement": None}),
+                             "Kredi kartı kaydı bulunamadı.", ("due_date",))
         card["statement_debt"] = round(float(card.get("statement_debt", 0)), 2)
-        # Yeni ekstre tutarı girildiyse önceki ekstreye ait ödemeler arşive taşınır;
+        # Kullanıcı "yeni ekstre" dediyse önceki ekstreye ait ödemeler arşive taşınır;
         # kalan borç yalnız yeni ekstrenin ödemeleriyle hesaplanır. Arşiv tutarı kasadan
-        # düşmeye devam eder (cüzdan değişmez). Aynı tutar tekrar kaydedilirse dokunulmaz.
+        # düşmeye devam eder (cüzdan değişmez). İşaret yoksa (ör. tutar düzeltmesi) ödemelere dokunulmaz.
         prior_paid = round(max(0.0, float(card.get("paid_amount", 0) or 0)), 2)
-        if card["statement_debt"] != old_statement and prior_paid > 0:
+        if is_new_statement and prior_paid > 0:
             ledger.setdefault("archived_debt_payments", []).append({
                 "id": f"adp_{uuid.uuid4().hex[:8]}",
                 "source_type": "credit_card",
