@@ -416,7 +416,7 @@ fun DefterdarApp(
                                                 }
                                             }
                                         },
-                                        onAddBillClick = { vm.openEntryWithMode(2) },
+                                        onAddAidatClick = { vm.openEntryWithMode(5) },
                                         onEditRecord = { path, body -> editRecord(path, body) }
                                     )
                                 },

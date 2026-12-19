@@ -500,7 +500,7 @@ class DefterdarViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 isAddSheetOpen = true,
-                initialEntryMode = mode.coerceIn(0, 4),
+                initialEntryMode = mode.coerceIn(0, 5),
                 entryModeVersion = it.entryModeVersion + 1
             )
         }

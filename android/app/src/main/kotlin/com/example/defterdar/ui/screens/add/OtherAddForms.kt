@@ -459,7 +459,7 @@ fun BillAddForm(
                         if (draft.isSaving) return@Button
                         saveScope.launch {
                             draft.isSaving = true
-                            val ok = DefterdarApi.addAidatMonth(draft.aidatMonth.trim(), amt, if (draft.aidatPaid) "paid" else "unpaid", draft.billNotes)
+                            val ok = DefterdarApi.addAidatMonth(draft.aidatMonth.trim(), amt, if (draft.aidatPaid) "paid" else "unpaid", "")
                             draft.isSaving = false
                             if (ok) {
                                 draft.clearBillAfterSave()
