@@ -308,7 +308,11 @@ class User2PermissionsTests(unittest.TestCase):
         self.assertEqual(s1["wallet"]["opening_balance"], 25000.0)
         self.assertGreater(s1["vodafone_all_total"], 0.0)
         self.assertGreater(s1["tas_ocagi_all_total"], 0.0)
-        self.assertEqual(len(s1["closings_archive"]), 1)
+        # Elle yazılan arşiv ile sunucunun kendiliğinden kapattığı geçmiş dönem (2024-03 harcaması)
+        self.assertEqual(
+            sorted(c["cycle_end"] for c in s1["closings_archive"]),
+            ["2024-04-14", "2025-11-14"],
+        )
 
     def test_user2_uploads_isolation_and_own_parse_pdf(self):
         self._seed_full_ledger()
