@@ -79,7 +79,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.23"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.24"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
