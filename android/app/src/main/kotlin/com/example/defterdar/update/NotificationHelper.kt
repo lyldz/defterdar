@@ -131,7 +131,7 @@ object NotificationHelper {
         val pendingIntent = PendingIntent.getActivity(context, NOTIF_ID_CYCLE_SUMMARY, launchIntent, pendingFlags)
 
         val title = "Dönem Kapanış Özeti • $cycleLabel"
-        val body = "Toplam harcama: $totalText • Ortak pay (1/2): $ortakHalfText"
+        val body = "Toplam harcama: $totalText • Ortak hesap kalanı: $ortakHalfText"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_defterdar)
