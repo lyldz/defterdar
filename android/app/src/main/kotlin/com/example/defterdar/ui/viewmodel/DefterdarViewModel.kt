@@ -8,6 +8,7 @@ import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.LedgerCache
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.data.OfflineOutbox
+import com.example.defterdar.ui.ClosingBannerStore
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.selectedCycleOrAutomatic
 import com.example.defterdar.update.AppReleaseInfo
@@ -64,6 +65,7 @@ data class DefterdarUiState(
     val rejectedOutboxCount: Int = 0,
     val rejectedOutboxMessage: String? = null,
     val outboxWarning: String? = null,
+    val dismissedClosingCycleEnd: String? = null,
     val updateStatus: UpdaterStatus = UpdaterStatus()
 ) {
     val availableUpdate: AppReleaseInfo?
@@ -86,8 +88,17 @@ class DefterdarViewModel : ViewModel() {
     fun initCacheContext(context: Context) {
         if (appContext == null) {
             appContext = context.applicationContext
+            _uiState.update { it.copy(dismissedClosingCycleEnd = ClosingBannerStore.dismissedCycleEnd(context)) }
             refreshOutboxCount()
         }
+    }
+
+    /** Dönem başı uyarısını bu dönem için kapatır; yeni dönemde yeniden çıkar. */
+    fun dismissClosingBanner() {
+        val ctx = appContext ?: return
+        val cycleEnd = _uiState.value.snapshot.previousClosing?.cycleEnd?.takeIf { it.isNotBlank() } ?: return
+        ClosingBannerStore.dismiss(ctx, cycleEnd)
+        _uiState.update { it.copy(dismissedClosingCycleEnd = cycleEnd) }
     }
 
     fun dismissOutboxWarning() {
