@@ -159,6 +159,8 @@ data class AuthStatus(
     val currency: String = "TRY"
 )
 
+class LedgerParseException(cause: Throwable) : Exception("Sunucu yanıtı okunamadı", cause)
+
 data class CycleOption(
     val start: String,
     val end: String,
@@ -168,6 +170,7 @@ data class CycleOption(
 
 data class PreviousClosing(
     val cycleLabel: String = "",
+    val cycleEnd: String = "",
     val cycleTotal: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
@@ -372,7 +375,12 @@ object DefterdarApi {
             if (code == 401) return@withContext Result.failure(Exception("LOCKED"))
             if (code !in 200..299) return@withContext Result.failure(Exception("Sunucu hatası: $code"))
 
-            val snapshot = parseLedgerSnapshot(text)
+            val snapshot = try {
+                parseLedgerSnapshot(text)
+            } catch (e: org.json.JSONException) {
+                // Sunucuya ulaşıldı ama yanıt okunamadı: bu çevrimdışı değil, ayrı bir hata.
+                return@withContext Result.failure(LedgerParseException(e))
+            }
             if (cycleStart.isNullOrBlank()) {
                 lastRawLedgerJson = text
             }
@@ -441,6 +449,7 @@ object DefterdarApi {
             val prevClosing = prevObj?.let {
                 PreviousClosing(
                     cycleLabel = it.optString("cycle_label", ""),
+                    cycleEnd = it.optString("cycle_end", ""),
                     cycleTotal = it.optDouble("cycle_total", 0.0),
                     cycleOrtak = it.optDouble("cycle_ortak_total", 0.0),
                     cycleSahsi = it.optDouble("cycle_sahsi_total", 0.0),

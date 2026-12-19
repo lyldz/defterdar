@@ -666,6 +666,10 @@ def compute_summary(
             })
 
     total_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes), 2)
+    # Tarihi henüz gelmemiş gelir, tarihi gelene kadar kalan paraya (cüzdana) katılmaz.
+    wallet_income = round(
+        sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "") <= today_str), 2
+    )
     monthly_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
 
     total_deductions = round(sum(float(d.get("amount", 0)) for d in visible_deductions), 2)
@@ -739,7 +743,7 @@ def compute_summary(
             "credit_card_cycle_spend": 0.0,
         }
     else:
-        total_inflow = round(opening_balance + total_income, 2)
+        total_inflow = round(opening_balance + wallet_income, 2)
         total_cash_outflow = round(
             total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
             2,
@@ -761,8 +765,9 @@ def compute_summary(
             "credit_card_cycle_spend": cycle_stats["cycle_card_expenses"],
         }
 
-    # Is today cycle_start_day or +1 (and morning closing banner setting is enabled)?
-    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True)) and (now.day in (c_day, c_day + 1))
+    # Dönem başı uyarısı tarihe bağlı değil: ayar açıksa gönderilir; istemci, son görülen/kapatılan
+    # dönemle previous_closing.cycle_end'i karşılaştırıp gösterip göstermeyeceğine karar verir.
+    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True))
 
     if is_restricted:
         vis_by_receipt: Dict[str, List[Dict[str, Any]]] = {}
