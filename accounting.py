@@ -188,6 +188,38 @@ def _resolve_settlement_direction(settlement: Dict[str, Any]) -> Optional[Tuple[
     return None
 
 
+def dated_cash_balance(
+    expenses: List[Dict[str, Any]],
+    incomes: List[Dict[str, Any]],
+    bank_deductions: List[Dict[str, Any]],
+    opening_balance: float,
+    *,
+    before: Optional[str] = None,
+    through: Optional[str] = None,
+) -> float:
+    """Açılış + tarihli gelirler - tarihli çıkışlar (banka kesintisi, nakit/debit harcama).
+
+    `before`: tarihi bu günden önce olanlar (devreden bakiye); `through`: bu gün dahil
+    (dönem sonu bakiyesi). Tarihsiz çıkışlar (kart ödemesi, borç ödemesi) dahil değildir.
+    """
+    def _in(dt: str) -> bool:
+        if before is not None:
+            return dt < before
+        if through is not None:
+            return dt <= through
+        return True
+
+    total = float(opening_balance or 0.0)
+    total += sum(float(i.get("amount", 0) or 0) for i in incomes if _in(i.get("date", "")))
+    total -= sum(float(d.get("amount", 0) or 0) for d in bank_deductions if _in(d.get("date", "")))
+    total -= sum(
+        float(e.get("total_price", 0) or 0)
+        for e in expenses
+        if is_cash_or_debit_payment(e.get("payment_method", "Kredi Kartı")) and _in(e.get("date", ""))
+    )
+    return round(total, 2)
+
+
 def _compute_cycle_stats(
     expenses: List[Dict[str, Any]],
     incomes: List[Dict[str, Any]],
@@ -199,6 +231,7 @@ def _compute_cycle_stats(
     cycle_start: str,
     cycle_end: str,
     cycle_label: str,
+    opening_balance: float = 0.0,
 ) -> Dict[str, Any]:
     """Pure computation of a specific 15th-to-14th cycle (used both for live view and 14th/15th auto-closing)."""
     cycle_ortak = 0.0
@@ -304,6 +337,12 @@ def _compute_cycle_stats(
         "cycle_start": cycle_start,
         "cycle_end": cycle_end,
         "cycle_label": cycle_label,
+        "carryover_balance": dated_cash_balance(
+            expenses, incomes, bank_deductions, opening_balance, before=cycle_start
+        ),
+        "closing_balance": dated_cash_balance(
+            expenses, incomes, bank_deductions, opening_balance, through=cycle_end
+        ),
         "cycle_ortak_total": round(cycle_ortak, 2),
         "cycle_sahsi_total": round(cycle_sahsi, 2),
         "cycle_total": round(cycle_total, 2),
@@ -345,6 +384,7 @@ def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str])
         revised = _compute_cycle_stats(
             expenses, incomes, deductions, cards, hand_debts, settlements, users,
             cycle_start, cycle_end, closing.get("cycle_label", ""),
+            opening_balance=float(settings.get("opening_balance", 0.0) or 0.0),
         )
         revised["closed_at"] = closing.get("closed_at", "")
         save_closing_snapshot(cycle_end, revised, reseal=True)
@@ -425,7 +465,8 @@ def compute_summary(
     else:
         prev_closing_stats = _compute_cycle_stats(
             raw_expenses, raw_incomes, raw_deductions, raw_cards, raw_hand_debts,
-            raw_settlements, users, prev_s, prev_e, prev_l
+            raw_settlements, users, prev_s, prev_e, prev_l,
+            opening_balance=opening_balance,
         )
         prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
         if bool(settings.get("auto_closing_snapshot", True)) and today_str >= cur_start and (prev_closing_stats["cycle_total"] > 0 or prev_closing_stats["cycle_income"] > 0):
@@ -434,7 +475,8 @@ def compute_summary(
     # Current/selected cycle stats
     cycle_stats = _compute_cycle_stats(
         visible_expenses, visible_incomes, visible_deductions, visible_cards, visible_hand_debts,
-        raw_settlements, users, cycle_start, cycle_end, cycle_label
+        raw_settlements, users, cycle_start, cycle_end, cycle_label,
+        opening_balance=opening_balance,
     )
 
     # Single pass over visible expenses
@@ -647,6 +689,8 @@ def compute_summary(
             "total_inflow": 0.0,
             "total_cash_outflow": 0.0,
             "wallet_balance": 0.0,
+            "carryover_balance": 0.0,
+            "cycle_balance": 0.0,
             "credit_card_accumulated_all": 0.0,
             "credit_card_cycle_spend": 0.0,
         }
@@ -657,7 +701,14 @@ def compute_summary(
             2,
         )
         wallet_balance = round(total_inflow - total_cash_outflow, 2)
+        # Devreden bakiye: güncel dönemden önceki tarihli akışlar; bu dönem = kalan fark
+        # (tarihsiz kart/borç ödemeleri güncel döneme yazılır). Toplam daima wallet_balance'a eşit.
+        carryover_balance = dated_cash_balance(
+            raw_expenses, raw_incomes, raw_deductions, opening_balance, before=cur_start
+        )
         wallet_payload = {
+            "carryover_balance": carryover_balance,
+            "cycle_balance": round(wallet_balance - carryover_balance, 2),
             "opening_balance": round(opening_balance, 2),
             "total_inflow": total_inflow,
             "total_cash_outflow": total_cash_outflow,

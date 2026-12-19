@@ -176,6 +176,16 @@ fun OverviewScreen(
                             Spacer(Modifier.height(DefterdarSpacing.Sm))
 
                             BalanceDetailRow(
+                                label = "Devreden bakiye",
+                                value = formatMoney(snapshot.carryoverBalance, privacyMode, cur),
+                                valueColor = if (snapshot.carryoverBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkSecondary
+                            )
+                            BalanceDetailRow(
+                                label = "Hesapta kalan (devreden + bu dönem)",
+                                value = formatMoney(snapshot.walletBalance, privacyMode, cur),
+                                valueColor = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
+                            )
+                            BalanceDetailRow(
                                 label = "Giren",
                                 value = "+${formatMoney(snapshot.cycleIncome, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Income

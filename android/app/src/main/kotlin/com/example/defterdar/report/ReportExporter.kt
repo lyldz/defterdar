@@ -33,6 +33,8 @@ object ReportExporter {
         // Excel Türkçe karakter uyumu için UTF-8 BOM
         sb.append('\uFEFF')
         sb.appendLine("Defterdar Dönem Karnesi;${snapshot.cycleLabel.ifBlank { snapshot.cycleStart }}")
+        sb.appendLine("Devreden Bakiye;${formatMoney(snapshot.carryoverBalance, false, cur)}")
+        sb.appendLine("Bu Dönem Net;${formatMoney(snapshot.cycleBalance, false, cur)}")
         sb.appendLine("Hesapta Kalan Net Para;${formatMoney(snapshot.walletBalance, false, cur)}")
         sb.appendLine("Hesaba Giren;${formatMoney(snapshot.walletInflow, false, cur)}")
         sb.appendLine("Nakit Çıkan;${formatMoney(snapshot.walletOutflow, false, cur)}")
