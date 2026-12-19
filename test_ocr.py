@@ -90,6 +90,40 @@ class ParsePdfUploadValidationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 413)
         self.assertEqual(list(self.uploads_dir.iterdir()), [])
 
+    @staticmethod
+    def _mpo(size=(4, 4)):
+        output = io.BytesIO()
+        first = Image.new("RGB", size, "white")
+        second = Image.new("RGB", size, "black")
+        first.save(output, format="MPO", save_all=True, append_images=[second])
+        return output.getvalue()
+
+    def test_mpo_camera_jpeg_is_accepted_for_jpeg_extensions(self):
+        content = self._mpo()
+        with Image.open(io.BytesIO(content)) as probe:
+            self.assertEqual(probe.format, "MPO")
+        for extension in ("jpg", "jpeg"):
+            with self.subTest(extension=extension):
+                pdf_parser.validate_uploaded_content(f".{extension}", content)
+
+    def test_mpo_upload_is_not_rejected_with_415(self):
+        with patch.object(
+            defterdar_app, "extract_text_from_image", return_value="MIGROS\nTOPLAM 10,00"
+        ):
+            response = self._upload("receipt.jpg", self._mpo())
+        self.assertNotEqual(response.status_code, 415)
+
+    def test_mpo_content_is_still_rejected_for_png_extension(self):
+        response = self._upload("receipt.png", self._mpo())
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
+    def test_mpo_over_pixel_limit_is_rejected_without_saving(self):
+        with patch.object(pdf_parser, "MAX_IMAGE_PIXELS", 16):
+            response = self._upload("receipt.jpg", self._mpo((4, 4)))
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.uploads_dir.iterdir()), [])
+
     def test_extension_and_file_signature_must_match(self):
         response = self._upload("receipt.png", b"%PDF-1.7")
         self.assertEqual(response.status_code, 415)
