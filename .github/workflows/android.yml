@@ -24,10 +24,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run Python settings, update, OCR, goals/rates & permissions tests
+      - name: Run all Python tests
         run: |
           pip install -r requirements.txt
-          python -m unittest -v test_settings.py test_updates.py test_ocr.py test_goals_and_rates.py test_category_edit.py test_user2_permissions.py test_settlement.py test_debts_and_wallet.py
+          # Elle liste yerine keşif: yeni test dosyaları otomatik çalışır, hiçbiri dışarıda kalmaz.
+          python -m unittest discover -v -p "test_*.py"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4

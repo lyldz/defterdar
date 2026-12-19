@@ -229,8 +229,8 @@ Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar
 ### Testler
 
 ```bash
-# Sunucu birim testleri
-.venv/bin/python -m unittest -v test_settings.py test_updates.py test_ocr.py test_goals_and_rates.py
+# Sunucu birim testleri (tüm test_*.py dosyaları; CI de aynı komutu çalıştırır)
+.venv/bin/python -m unittest discover -v -p "test_*.py"
 
 # Android birim testleri
 cd android && ./gradlew testDebugUnitTest
