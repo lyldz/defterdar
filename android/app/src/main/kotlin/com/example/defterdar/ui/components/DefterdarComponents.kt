@@ -267,7 +267,7 @@ fun CategoryPickerDialog(
 /** Tek tip düzenleme alanı tanımı (EditRecordSheet için). */
 data class EditField(val key: String, val label: String, val initial: String, val kind: EditKind = EditKind.TEXT)
 
-enum class EditKind { TEXT, MONEY, DATE }
+enum class EditKind { TEXT, MONEY, DATE, CHECK }
 
 /**
  * Gelir, kesinti, kart, borç ve aidat için ortak düzenleme sayfası.
@@ -304,6 +304,17 @@ fun EditRecordSheet(
             fields.forEach { f ->
                 when (f.kind) {
                     EditKind.DATE -> DateField(values[f.key].orEmpty(), { values[f.key] = it; err = "" }, f.label)
+                    EditKind.CHECK -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(f.label, color = DefterdarColors.InkPrimary, style = DefterdarType.Caption, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = values[f.key] == "true",
+                            onCheckedChange = { values[f.key] = it.toString(); err = "" }
+                        )
+                    }
                     else -> OutlinedTextField(
                         value = values[f.key].orEmpty(),
                         onValueChange = { values[f.key] = it; err = "" },
@@ -331,6 +342,7 @@ fun EditRecordSheet(
                                 if (v.isNotEmpty() && !isValidIsoDate(v)) { err = "${f.label}: YYYY-AA-GG formatında olmalı."; return@Button }
                                 if (v.isNotEmpty()) out[f.key] = v
                             }
+                            EditKind.CHECK -> out[f.key] = (v == "true")
                             EditKind.TEXT -> out[f.key] = v
                         }
                     }

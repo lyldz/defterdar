@@ -292,7 +292,7 @@ class DebtsAndWalletTests(unittest.TestCase):
         self._init_ledger(opening_balance=10000.0)
         card_id = self._paid_card()
         res = defterdar_app.update_credit_card(
-            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0), user_id="user_1")
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0, new_statement=True), user_id="user_1")
         self.assertEqual(res["item"]["remaining_debt"], 6000.0)
         self.assertEqual(res["item"]["paid_amount"], 0.0)
         self.assertEqual(res["summary"]["total_cc_debt"], 6000.0)
@@ -301,6 +301,28 @@ class DebtsAndWalletTests(unittest.TestCase):
         arch = storage.load_ledger()["archived_debt_payments"]
         self.assertEqual(len(arch), 1)
         self.assertEqual(arch[0]["tl_amount"], 5000.0)
+
+    def test_amount_correction_without_flag_keeps_payments(self):
+        """İşaret yoksa tutar düzeltmesi ödemeleri silmez: 5.000 -> 5.200, 2.000 ödenmişti."""
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card(statement=5000.0, paid=2000.0)
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=5200.0), user_id="user_1")
+        self.assertEqual(res["item"]["paid_amount"], 2000.0)
+        self.assertEqual(res["item"]["remaining_debt"], 3200.0)
+        self.assertEqual(len(res["item"]["payments"]), 1)
+        self.assertFalse(storage.load_ledger().get("archived_debt_payments"))
+        self.assertNotIn("new_statement", storage.load_ledger()["credit_cards"][0])
+
+    def test_new_statement_flag_with_same_amount_still_archives(self):
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card(statement=5000.0, paid=5000.0)
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=5000.0, new_statement=True), user_id="user_1")
+        self.assertEqual(res["item"]["paid_amount"], 0.0)
+        self.assertEqual(res["item"]["remaining_debt"], 5000.0)
+        self.assertEqual(len(storage.load_ledger()["archived_debt_payments"]), 1)
+        self.assertEqual(res["summary"]["wallet"]["wallet_balance"], 5000.0)
 
     def test_same_statement_amount_keeps_payments(self):
         self._init_ledger(opening_balance=10000.0)
@@ -316,7 +338,7 @@ class DebtsAndWalletTests(unittest.TestCase):
         self._init_ledger(opening_balance=10000.0)
         card_id = self._paid_card()
         defterdar_app.update_credit_card(
-            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0), user_id="user_1")
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0, new_statement=True), user_id="user_1")
         res = defterdar_app.pay_credit_card(
             card_id, defterdar_app.DebtPaymentInput(amount=1000.0, date=self.today), user_id="user_1")
         self.assertEqual(res["item"]["remaining_debt"], 5000.0)

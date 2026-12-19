@@ -383,6 +383,7 @@ fun DebtsScreen(
                                                 EditField("bank_name", "Banka", c.bankName),
                                                 EditField("card_name", "Kart Adı / Dönem", c.cardName),
                                                 EditField("statement_debt", "Dönem Borcu", plainDebtNum(c.statementDebt), EditKind.MONEY),
+                                                EditField("new_statement", "Yeni ekstre (önceki ödemeler kapansın)", "false", EditKind.CHECK),
                                                 EditField("min_payment", "Asgari", plainDebtNum(c.minPayment), EditKind.MONEY),
                                                 EditField("due_date", "Son Ödeme", c.dueDate, EditKind.DATE)
                                             )
