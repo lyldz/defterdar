@@ -165,6 +165,35 @@ fun OverviewScreen(
                         )
                     }
 
+                    if (snapshot.totalCcDebt > 0.0) {
+                        val afterCardDebt = snapshot.walletBalance - snapshot.totalCcDebt
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenDebts() }
+                                .padding(top = DefterdarSpacing.Xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Kart borcu çıkınca kalan",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(DefterdarSpacing.Sm))
+                            Text(
+                                text = formatMoney(afterCardDebt, privacyMode, cur),
+                                style = DefterdarType.AmountCaption,
+                                color = if (afterCardDebt < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = showBalanceDetails,
                         enter = expandVertically(DefterdarMotion.tabSpec(reducedMotion)) + fadeIn(DefterdarMotion.tabSpec(reducedMotion)),
@@ -198,6 +227,14 @@ fun OverviewScreen(
                                 value = "−${formatMoney(snapshot.cycleDeductions + snapshot.cycleTotal, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Expense
                             )
+                            if (snapshot.totalCcDebt > 0.0) {
+                                BalanceDetailRow(
+                                    label = "Kalan kart borcu",
+                                    value = formatMoney(snapshot.totalCcDebt, privacyMode, cur),
+                                    valueColor = DefterdarColors.Expense,
+                                    onClick = onOpenDebts
+                                )
+                            }
                             if (snapshot.cardCycleSpend > 0.0) {
                                 BalanceDetailRow(
                                     label = "Kartlarda biriken",
