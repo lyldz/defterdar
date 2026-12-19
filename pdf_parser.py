@@ -57,12 +57,13 @@ def validate_uploaded_content(extension: str, content: bytes) -> None:
             raise UploadLimitExceededError("PDF sayfa sınırını aşıyor.")
         return
 
+    # Camera JPEGs carrying multiple MPF images are opened by Pillow as "MPO".
     expected_formats = {
-        ".jpg": "JPEG",
-        ".jpeg": "JPEG",
-        ".png": "PNG",
-        ".webp": "WEBP",
-        ".bmp": "BMP",
+        ".jpg": {"JPEG", "MPO"},
+        ".jpeg": {"JPEG", "MPO"},
+        ".png": {"PNG"},
+        ".webp": {"WEBP"},
+        ".bmp": {"BMP"},
     }
     expected_format = expected_formats.get(extension)
     if expected_format is None or Image is None:
@@ -72,7 +73,7 @@ def validate_uploaded_content(extension: str, content: bytes) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(content)) as image:
-                if image.format != expected_format:
+                if image.format not in expected_format:
                     raise UploadValidationError("Dosya içeriği uzantısıyla eşleşmiyor.")
                 pixel_count = image.width * image.height * getattr(image, "n_frames", 1)
                 if pixel_count > MAX_IMAGE_PIXELS:
