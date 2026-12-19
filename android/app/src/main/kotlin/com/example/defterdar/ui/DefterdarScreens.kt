@@ -301,7 +301,9 @@ fun DefterdarApp(
                                 onOpenExpensesWithScope = { vm.openExpensesWithScope(it) },
                                 onOpenAnalysis = { vm.selectTransactionsSubTab(2) },
                                 onOpenBills = { vm.selectPaymentsSubTab(0) },
-                                onOpenDebts = { vm.selectPaymentsSubTab(1) }
+                                onOpenDebts = { vm.selectPaymentsSubTab(1) },
+                                dismissedClosingCycleEnd = ui.dismissedClosingCycleEnd,
+                                onDismissClosing = { vm.dismissClosingBanner() }
                             )
 
                             DefterdarTab.TRANSACTIONS -> TransactionsHost(

@@ -44,6 +44,7 @@ import com.example.defterdar.R
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.shouldShowClosingBanner
 import com.example.defterdar.ui.recentCycleExpenses
 import com.example.defterdar.ui.motion.AnimatedBalanceText
 import com.example.defterdar.ui.motion.pressScale
@@ -73,7 +74,9 @@ fun OverviewScreen(
     onOpenExpensesWithScope: (String) -> Unit,
     onOpenAnalysis: () -> Unit,
     onOpenBills: () -> Unit,
-    onOpenDebts: () -> Unit
+    onOpenDebts: () -> Unit,
+    dismissedClosingCycleEnd: String? = null,
+    onDismissClosing: () -> Unit = {}
 ) {
     val cur = snapshot.settings.currency
     val reducedMotion = LocalReducedMotion.current
@@ -213,7 +216,10 @@ fun OverviewScreen(
             }
 
             // 2. TEK UYARI (en fazla bir öncelikli satır)
-            val alert = pickPrimaryAlert(snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts)
+            val alert = pickPrimaryAlert(
+                snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts,
+                dismissedClosingCycleEnd, onDismissClosing
+            )
             if (alert != null) {
                 item {
                     val alertInteraction = remember { MutableInteractionSource() }
@@ -260,12 +266,18 @@ fun OverviewScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_chevron_right),
-                                contentDescription = "Aç",
-                                tint = fg,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (alert.onDismiss != null) {
+                                TextButton(onClick = alert.onDismiss) {
+                                    Text("Kapat", style = DefterdarType.Caption, color = fg)
+                                }
+                            } else {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_chevron_right),
+                                    contentDescription = "Aç",
+                                    tint = fg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -389,7 +401,8 @@ fun OverviewScreen(
 private data class OverviewAlert(
     val text: String,
     val isDanger: Boolean,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val onDismiss: (() -> Unit)? = null
 )
 
 private fun pickPrimaryAlert(
@@ -398,7 +411,9 @@ private fun pickPrimaryAlert(
     currency: String,
     onOpenBills: () -> Unit,
     onOpenAnalysis: () -> Unit,
-    onOpenDebts: () -> Unit
+    onOpenDebts: () -> Unit,
+    dismissedClosingCycleEnd: String?,
+    onDismissClosing: () -> Unit
 ): OverviewAlert? {
     if (snapshot.aidatUnpaidCount > 0) {
         return OverviewAlert(
@@ -407,12 +422,13 @@ private fun pickPrimaryAlert(
             onClick = onOpenBills
         )
     }
-    if (snapshot.showMorningClosingBanner && snapshot.previousClosing != null) {
-        val prev = snapshot.previousClosing
+    if (shouldShowClosingBanner(snapshot.showMorningClosingBanner, snapshot.previousClosing, dismissedClosingCycleEnd)) {
+        val prev = snapshot.previousClosing!!
         return OverviewAlert(
             text = "Önceki dönem (${prev.cycleLabel}): ${formatMoney(prev.cycleTotal, privacyMode, currency)}",
             isDanger = false,
-            onClick = onOpenAnalysis
+            onClick = onOpenAnalysis,
+            onDismiss = onDismissClosing
         )
     }
     if (!snapshot.tasOcagiDone && snapshot.tasOcagiRecords.isNotEmpty()) {
