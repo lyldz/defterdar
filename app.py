@@ -1332,8 +1332,30 @@ def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = D
     _require_user_1(user_id, "Kredi kartı düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
+        old_card = next((c for c in ledger.get("credit_cards", []) if c.get("id") == card_id), None)
+        old_statement = round(float((old_card or {}).get("statement_debt", 0) or 0), 2)
         card = _update_by_id(ledger, "credit_cards", card_id, payload, "Kredi kartı kaydı bulunamadı.", ("due_date",))
         card["statement_debt"] = round(float(card.get("statement_debt", 0)), 2)
+        # Yeni ekstre tutarı girildiyse önceki ekstreye ait ödemeler arşive taşınır;
+        # kalan borç yalnız yeni ekstrenin ödemeleriyle hesaplanır. Arşiv tutarı kasadan
+        # düşmeye devam eder (cüzdan değişmez). Aynı tutar tekrar kaydedilirse dokunulmaz.
+        prior_paid = round(max(0.0, float(card.get("paid_amount", 0) or 0)), 2)
+        if card["statement_debt"] != old_statement and prior_paid > 0:
+            ledger.setdefault("archived_debt_payments", []).append({
+                "id": f"adp_{uuid.uuid4().hex[:8]}",
+                "source_type": "credit_card",
+                "source_id": card.get("id", card_id),
+                "label": card.get("card_name") or card.get("bank_name") or "",
+                "asset_type": "TRY",
+                "paid_amount": prior_paid,
+                "tl_amount": prior_paid,
+                "reason": "new_statement",
+                "previous_statement_debt": old_statement,
+                "payments": card.get("payments", []) or [],
+                "deleted_at": datetime.now().isoformat(),
+            })
+            card["paid_amount"] = 0.0
+            card["payments"] = []
         card["remaining_debt"] = max(0.0, round(card["statement_debt"] - float(card.get("paid_amount", 0)), 2))
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
