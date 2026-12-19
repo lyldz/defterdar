@@ -174,7 +174,9 @@ data class PreviousClosing(
     val cycleTotal: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
-    val cycleIncome: Double = 0.0
+    val cycleIncome: Double = 0.0,
+    /** Önceki dönemin sunucu net hesaplaşma borcu (settlement.net_balance). */
+    val settlementNet: Double = 0.0
 )
 
 data class LedgerSnapshot(
@@ -239,6 +241,8 @@ data class LedgerSnapshot(
     val recurring: List<RecurringItem> = emptyList(),
     val hiddenCategories: List<String> = emptyList(),
     val settlements: List<SettlementItem> = emptyList(),
+    /** Sunucunun net hesaplaşma borcu (settlement.net_balance): + 2. kullanıcı → 1., − 1. → 2., 0 denk. */
+    val settlementNet: Double = 0.0,
     val user1Name: String = "1. Kullanıcı",
     val user2Name: String = "2. Kullanıcı",
     val user2Enabled: Boolean = false,
@@ -453,7 +457,8 @@ object DefterdarApi {
                     cycleTotal = it.optDouble("cycle_total", 0.0),
                     cycleOrtak = it.optDouble("cycle_ortak_total", 0.0),
                     cycleSahsi = it.optDouble("cycle_sahsi_total", 0.0),
-                    cycleIncome = it.optDouble("cycle_income", 0.0)
+                    cycleIncome = it.optDouble("cycle_income", 0.0),
+                    settlementNet = it.optJSONObject("settlement")?.optDouble("net_balance", 0.0) ?: 0.0
                 )
             }
 
@@ -757,6 +762,7 @@ object DefterdarApi {
                 },
                 hiddenCategories = hiddenCats,
                 settlements = settlementsList,
+                settlementNet = s.optJSONObject("settlement")?.optDouble("net_balance", 0.0) ?: 0.0,
                 user1Name = u1Name,
                 user2Name = u2Name,
                 user2Enabled = u2Enabled,

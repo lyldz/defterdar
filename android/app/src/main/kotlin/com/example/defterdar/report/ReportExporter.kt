@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.defterdar.data.LedgerSnapshot
+import com.example.defterdar.ui.SettlementBalance
 import com.example.defterdar.ui.formatMoney
 import java.io.File
 import java.io.FileOutputStream
@@ -40,7 +41,7 @@ object ReportExporter {
         sb.appendLine("Nakit Çıkan;${formatMoney(snapshot.walletOutflow, false, cur)}")
         sb.appendLine("Kart Yükü;${formatMoney(snapshot.cardCycleSpend, false, cur)}")
         sb.appendLine("Ortak Ev Toplam;${formatMoney(snapshot.cycleOrtak, false, cur)}")
-        sb.appendLine("Ortak Pay (1/2);${formatMoney(snapshot.cycleOrtak / 2.0, false, cur)}")
+        sb.appendLine("Ortak Hesap Kalanı;${formatMoney(SettlementBalance.amount(snapshot.settlementNet), false, cur)};${SettlementBalance.directionLabel(snapshot)}")
         sb.appendLine("Şahsi Harcama;${formatMoney(snapshot.cycleSahsi, false, cur)}")
         sb.appendLine("Toplam Borç;${formatMoney(snapshot.totalDebtTl, false, cur)}")
         sb.appendLine()
@@ -114,7 +115,7 @@ object ReportExporter {
         val rows = listOf(
             "Hesapta Kalan Net Para" to formatMoney(snapshot.walletBalance, false, cur),
             "Hesaba Giren / Nakit Çıkan" to "${formatMoney(snapshot.walletInflow, false, cur)}  /  ${formatMoney(snapshot.walletOutflow, false, cur)}",
-            "Ortak Ev Toplam  (1/2 Pay)" to "${formatMoney(snapshot.cycleOrtak, false, cur)}  (${formatMoney(snapshot.cycleOrtak / 2.0, false, cur)})",
+            "Ortak Ev Toplam  (Hesap Kalanı)" to "${formatMoney(snapshot.cycleOrtak, false, cur)}  (${formatMoney(SettlementBalance.amount(snapshot.settlementNet), false, cur)} • ${SettlementBalance.directionLabel(snapshot)})",
             "Şahsi Harcama  /  Kart Yükü" to "${formatMoney(snapshot.cycleSahsi, false, cur)}  /  ${formatMoney(snapshot.cardCycleSpend, false, cur)}",
             "Toplam Borç  /  Ödenmemiş Aidat" to "${formatMoney(snapshot.totalDebtTl, false, cur)}  /  ${formatMoney(snapshot.aidatUnpaidTl, false, cur)}"
         )

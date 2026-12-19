@@ -458,8 +458,8 @@ fun DefterdarApp(
                                         },
                                         onAddDebtClick = { vm.openEntryWithMode(4) },
                                         onEditRecord = { path, body -> editRecord(path, body) },
-                                        onAddSettlement = { cycleStart, amount, notes ->
-                                            val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, notes = notes)
+                                        onAddSettlement = { cycleStart, amount, notes, fromUser, toUser ->
+                                            val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, fromUser = fromUser, toUser = toUser, notes = notes)
                                             if (ok) {
                                                 showFeedback("Mahsuplaşma kaydı eklendi.")
                                                 vm.refreshLedger()

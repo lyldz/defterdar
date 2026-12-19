@@ -11,6 +11,7 @@ import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.data.OfflineOutbox
 import com.example.defterdar.ui.currentCycleWindow
 import com.example.defterdar.ui.ClosingBannerStore
+import com.example.defterdar.ui.SettlementBalance
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.shouldRefreshCycle
 import com.example.defterdar.ui.shouldResetCycleSelection
@@ -580,7 +581,7 @@ class DefterdarViewModel : ViewModel() {
                         context = ctx,
                         cycleLabel = prev.cycleLabel,
                         totalText = formatMoney(prev.cycleTotal, false, cur),
-                        ortakHalfText = formatMoney(prev.cycleOrtak / 2.0, false, cur)
+                        ortakHalfText = "${formatMoney(SettlementBalance.amount(prev.settlementNet), false, cur)} (${SettlementBalance.directionLabel(prev.settlementNet, snap.user1Name, snap.user2Name)})"
                     )
                 }
                 var effectivePrivacy = _uiState.value.privacyMode
