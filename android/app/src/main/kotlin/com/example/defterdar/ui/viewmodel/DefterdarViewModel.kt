@@ -5,11 +5,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.defterdar.BuildConfig
 import com.example.defterdar.data.DefterdarApi
+import com.example.defterdar.data.LedgerParseException
 import com.example.defterdar.data.LedgerCache
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.data.OfflineOutbox
+import com.example.defterdar.ui.currentCycleWindow
 import com.example.defterdar.ui.ClosingBannerStore
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.shouldRefreshCycle
+import com.example.defterdar.ui.shouldResetCycleSelection
+import com.example.defterdar.ui.todayIso
 import com.example.defterdar.ui.selectedCycleOrAutomatic
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.NotificationHelper
@@ -84,6 +89,7 @@ class DefterdarViewModel : ViewModel() {
     private var appContext: Context? = null
     private var updateDownloadJob: Job? = null
     private var ledgerRequestId = 0L
+    private var selectionMadeInCycle: String? = null
 
     fun initCacheContext(context: Context) {
         if (appContext == null) {
@@ -435,6 +441,9 @@ class DefterdarViewModel : ViewModel() {
         backgroundTimestampMs = 0L
         if (state.snapshot.settings.lockEnabled && elapsedMs >= timeoutMs) {
             lockNow()
+        } else if (state.selectedCycleStart != null) {
+            // Uygulama yeniden açılınca eski dönem seçimi takılı kalmasın
+            resetToCurrentCycle()
         } else {
             refreshLedger()
         }
@@ -502,8 +511,33 @@ class DefterdarViewModel : ViewModel() {
 
     fun selectCycle(cycleStart: String?) {
         val selected = selectedCycleOrAutomatic(cycleStart, _uiState.value.snapshot.availableCycles)
+        selectionMadeInCycle = selected?.let {
+            currentCycleWindow(todayIso(), _uiState.value.snapshot.settings.cycleStartDay)?.start
+        }
         _uiState.update { it.copy(selectedCycleStart = selected) }
         refreshLedger(cycleStart = selected)
+    }
+
+    /** Eski dönem seçimini bırakıp bugünün dönemine (otomatik mod) döner. */
+    fun resetToCurrentCycle() {
+        selectionMadeInCycle = null
+        _uiState.update { it.copy(selectedCycleStart = null) }
+        refreshLedger(cycleStart = null)
+    }
+
+    /** Dakikalık dönem kontrolü: yeni dönem başladıysa seçimi sıfırlar veya veriyi yeniler. */
+    fun onCycleTick(today: String = todayIso()) {
+        val state = _uiState.value
+        if (!state.isUnlocked) return
+        val startDay = state.snapshot.settings.cycleStartDay
+        if (state.selectedCycleStart != null) {
+            val todayStart = currentCycleWindow(today, startDay)?.start
+            if (shouldResetCycleSelection(state.selectedCycleStart, selectionMadeInCycle, todayStart)) {
+                resetToCurrentCycle()
+            }
+        } else if (shouldRefreshCycle(today, null, state.snapshot.cycleStart, state.snapshot.cycleEnd)) {
+            refreshLedger()
+        }
     }
 
     fun refreshLedger(isPullRefresh: Boolean = false, cycleStart: String? = _uiState.value.selectedCycleStart) {
@@ -577,7 +611,17 @@ class DefterdarViewModel : ViewModel() {
                 } else {
                     val state = _uiState.value
                     val automaticCycleStart = state.snapshot.availableCycles.firstOrNull { it.isCurrent }?.start
-                    if (isCycleRequestForDifferentSnapshot(cycleStart, state.snapshot.cycleStart, automaticCycleStart)) {
+                    if (err is LedgerParseException) {
+                        // Sunucuya ulaşıldı ama yanıt bozuk: çevrimdışı önizleme gibi gösterme
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isOfflinePreview = false,
+                                errorMessage = "Sunucu yanıtı okunamadı; ekrandaki veri güncel olmayabilir. Yeniden deneyin."
+                            )
+                        }
+                    } else if (isCycleRequestForDifferentSnapshot(cycleStart, state.snapshot.cycleStart, automaticCycleStart)) {
                         _uiState.update {
                             it.copy(
                                 selectedCycleStart = selectedCycleOrAutomatic(

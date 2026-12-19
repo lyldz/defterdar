@@ -172,13 +172,10 @@ fun DefterdarApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(lifecycleOwner, ui.isUnlocked, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd) {
-        if (ui.isUnlocked && ui.selectedCycleStart == null) {
+    LaunchedEffect(lifecycleOwner, ui.isUnlocked) {
+        if (ui.isUnlocked) {
             repeatCycleCheckWhileStarted(lifecycleOwner.lifecycle) {
-                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                if (shouldRefreshCycle(today, ui.selectedCycleStart, ui.snapshot.cycleStart, ui.snapshot.cycleEnd)) {
-                    vm.refreshLedger()
-                }
+                vm.onCycleTick()
             }
         }
     }
@@ -268,6 +265,13 @@ fun DefterdarApp(
                 pendingOutboxCount = ui.pendingOutboxCount,
                 isOfflinePreview = ui.isOfflinePreview,
                 offlineCachedAtMs = ui.offlineCachedAtMs,
+                staleCycleLabel = staleCycleWarning(
+                    todayIso(),
+                    ui.selectedCycleStart,
+                    ui.snapshot.cycleStart,
+                    ui.snapshot.cycleEnd,
+                    ui.snapshot.settings.cycleStartDay
+                )?.let { "Ekrandaki veri ${ui.snapshot.cycleLabel} dönemine ait; bugünün dönemi ${it.label}" },
                 availableUpdate = ui.availableUpdate,
                 updateStatus = ui.updateStatus,
                 onRetry = { vm.refreshLedger() },
