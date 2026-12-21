@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from rules import (
+    normalize_ledger_dates,
     CATEGORY_GROUPS,
     enforce_bill_and_special_rules,
     is_bill_expense,
@@ -95,7 +96,10 @@ def list_available_cycles(
     cycles_map.setdefault(prev_s, {"start": prev_s, "end": prev_e, "label": prev_l, "is_current": False})
 
     source_expenses = expenses_override if expenses_override is not None else ledger.get("expenses", [])
-    for e in source_expenses:
+    dated_items = list(source_expenses)
+    if expenses_override is None:
+        dated_items += ledger.get("incomes", []) + ledger.get("bank_deductions", [])
+    for e in dated_items:
         dt_str = e.get("date", "")
         if len(dt_str) == 10:
             try:
@@ -107,11 +111,26 @@ def list_available_cycles(
     return sorted(cycles_map.values(), key=lambda x: x["start"], reverse=True)
 
 
-def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str, Any]) -> float:
+def get_asset_rate(asset_type: str, prices: Dict[str, Any]) -> Optional[float]:
+    """TL/birim kur. TRY için 1.0; altın/döviz için girilmemiş (yok, boş, 0 veya geçersiz) ise None.
+
+    Kur yokken 1 TL/birim varsayılmaz; çağıran taraf uyarı verir veya işlemi reddeder.
+    """
     if asset_type == "TRY":
-        return round(amount, 2)
-    rate = float(prices.get(asset_type, 1.0))
-    return round(amount * rate, 2)
+        return 1.0
+    try:
+        rate = float((prices or {}).get(asset_type))
+    except (TypeError, ValueError):
+        return None
+    return rate if rate > 0 else None
+
+
+def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str, Any]) -> Optional[float]:
+    """Borcun TL karşılığı; kur girilmemişse None (toplama katılmaz, uyarı çıkar)."""
+    rate = get_asset_rate(asset_type, prices)
+    if rate is None:
+        return None
+    return round(amount * rate, 2) if asset_type != "TRY" else round(amount, 2)
 
 
 def compute_hand_debt_paid_tl(hd: Dict[str, Any]) -> float:
@@ -185,6 +204,38 @@ def _resolve_settlement_direction(settlement: Dict[str, Any]) -> Optional[Tuple[
     return None
 
 
+def dated_cash_balance(
+    expenses: List[Dict[str, Any]],
+    incomes: List[Dict[str, Any]],
+    bank_deductions: List[Dict[str, Any]],
+    opening_balance: float,
+    *,
+    before: Optional[str] = None,
+    through: Optional[str] = None,
+) -> float:
+    """Açılış + tarihli gelirler - tarihli çıkışlar (banka kesintisi, nakit/debit harcama).
+
+    `before`: tarihi bu günden önce olanlar (devreden bakiye); `through`: bu gün dahil
+    (dönem sonu bakiyesi). Tarihsiz çıkışlar (kart ödemesi, borç ödemesi) dahil değildir.
+    """
+    def _in(dt: str) -> bool:
+        if before is not None:
+            return dt < before
+        if through is not None:
+            return dt <= through
+        return True
+
+    total = float(opening_balance or 0.0)
+    total += sum(float(i.get("amount", 0) or 0) for i in incomes if _in(i.get("date", "")))
+    total -= sum(float(d.get("amount", 0) or 0) for d in bank_deductions if _in(d.get("date", "")))
+    total -= sum(
+        float(e.get("total_price", 0) or 0)
+        for e in expenses
+        if is_cash_or_debit_payment(e.get("payment_method", "Kredi Kartı")) and _in(e.get("date", ""))
+    )
+    return round(total, 2)
+
+
 def _compute_cycle_stats(
     expenses: List[Dict[str, Any]],
     incomes: List[Dict[str, Any]],
@@ -196,6 +247,7 @@ def _compute_cycle_stats(
     cycle_start: str,
     cycle_end: str,
     cycle_label: str,
+    opening_balance: float = 0.0,
 ) -> Dict[str, Any]:
     """Pure computation of a specific 15th-to-14th cycle (used both for live view and 14th/15th auto-closing)."""
     cycle_ortak = 0.0
@@ -215,6 +267,9 @@ def _compute_cycle_stats(
         amt = float(e.get("total_price", 0))
         scope = e.get("expense_scope", "ortak")
         payer = e.get("paid_by", "user_1")
+        if payer not in user_ortak_paid:
+            # Eski kayıtlarda tanımsız "kim ödedi" değeri: hesaplaşmadan düşmesin, sahibine (1. kullanıcı) yazılır.
+            payer = "user_1"
 
         cycle_total += amt
         if scope == "ortak":
@@ -301,6 +356,12 @@ def _compute_cycle_stats(
         "cycle_start": cycle_start,
         "cycle_end": cycle_end,
         "cycle_label": cycle_label,
+        "carryover_balance": dated_cash_balance(
+            expenses, incomes, bank_deductions, opening_balance, before=cycle_start
+        ),
+        "closing_balance": dated_cash_balance(
+            expenses, incomes, bank_deductions, opening_balance, through=cycle_end
+        ),
         "cycle_ortak_total": round(cycle_ortak, 2),
         "cycle_sahsi_total": round(cycle_sahsi, 2),
         "cycle_total": round(cycle_total, 2),
@@ -313,6 +374,90 @@ def _compute_cycle_stats(
         "tas_ocagi_done_this_cycle": cycle_tas_ocagi > 0,
         "settlement": settlement_payload,
     }
+
+
+def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str]) -> None:
+    """Reseal existing closed cycles whose totals may have changed after an expense edit."""
+    dates = [d for d in affected_dates if isinstance(d, str) and len(d) == 10]
+    if not dates:
+        return
+
+    normalize_ledger_dates(ledger)
+    settings = ledger.get("settings", {})
+    users = settings.get("users", [])
+    enforce_rules = bool(settings.get("enforce_special_rules", True))
+    expenses = [
+        enforce_bill_and_special_rules(copy.deepcopy(e)) if enforce_rules else copy.deepcopy(e)
+        for e in ledger.get("expenses", [])
+    ]
+    incomes = copy.deepcopy(ledger.get("incomes", []))
+    deductions = copy.deepcopy(ledger.get("bank_deductions", []))
+    cards = copy.deepcopy(ledger.get("credit_cards", []))
+    hand_debts = copy.deepcopy(ledger.get("hand_debts", []))
+    settlements = copy.deepcopy(ledger.get("settlements", []))
+
+    for closing in load_all_closings():
+        cycle_start = closing.get("cycle_start", "")
+        cycle_end = closing.get("cycle_end", "")
+        if not cycle_start or not cycle_end or not any(cycle_start <= d <= cycle_end for d in dates):
+            continue
+        revised = _compute_cycle_stats(
+            expenses, incomes, deductions, cards, hand_debts, settlements, users,
+            cycle_start, cycle_end, closing.get("cycle_label", ""),
+            opening_balance=float(settings.get("opening_balance", 0.0) or 0.0),
+        )
+        revised["closed_at"] = closing.get("closed_at", "")
+        save_closing_snapshot(cycle_end, revised, reseal=True)
+
+
+def seal_missing_closings(ledger: Dict[str, Any], ref_now: Optional[datetime] = None) -> List[str]:
+    """Bitmiş ama kapanış kaydı olmayan dönemleri kapat (ekran açılmasa da).
+
+    Hareketi olan (harcama, gelir veya banka kesintisi) her geçmiş dönem için kayıt oluşturur;
+    mevcut kayıtlara dokunmaz. Kapatılan dönemlerin bitiş tarihlerini döndürür.
+    """
+    settings = ledger.get("settings", {})
+    if not bool(settings.get("auto_closing_snapshot", True)):
+        return []
+    normalize_ledger_dates(ledger)
+    now = ref_now or datetime.now()
+    c_day = int(settings.get("cycle_start_day", 15) or 15)
+    cur_start, _, _ = get_15_to_14_cycle(now, cycle_start_day=c_day)
+
+    existing = {c.get("cycle_end") for c in load_all_closings()}
+    missing = [
+        c for c in list_available_cycles(ledger, now)
+        if c["end"] < cur_start and c["end"] not in existing
+    ]
+    if not missing:
+        return []
+
+    users = settings.get("users", [])
+    enforce_rules = bool(settings.get("enforce_special_rules", True))
+    expenses = [
+        enforce_bill_and_special_rules(copy.deepcopy(e)) if enforce_rules else copy.deepcopy(e)
+        for e in ledger.get("expenses", [])
+    ]
+    incomes = copy.deepcopy(ledger.get("incomes", []))
+    deductions = copy.deepcopy(ledger.get("bank_deductions", []))
+    cards = copy.deepcopy(ledger.get("credit_cards", []))
+    hand_debts = copy.deepcopy(ledger.get("hand_debts", []))
+    settlements = copy.deepcopy(ledger.get("settlements", []))
+    opening = float(settings.get("opening_balance", 0.0) or 0.0)
+
+    sealed: List[str] = []
+    for cyc in missing:
+        stats = _compute_cycle_stats(
+            expenses, incomes, deductions, cards, hand_debts, settlements, users,
+            cyc["start"], cyc["end"], cyc["label"], opening_balance=opening,
+        )
+        if not (stats["cycle_total"] > 0 or stats["cycle_income"] > 0 or stats["cycle_deductions"] > 0):
+            continue
+        next_day = (datetime.strptime(cyc["end"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+        stats["closed_at"] = f"{next_day}T00:05:00"
+        save_closing_snapshot(cyc["end"], stats)
+        sealed.append(cyc["end"])
+    return sealed
 
 
 def compute_summary(
@@ -335,6 +480,7 @@ def compute_summary(
     cur_start, cur_end, cur_label = get_15_to_14_cycle(now, cycle_start_day=c_day)
 
     prices = settings.get("gold_prices", {})
+    normalize_ledger_dates(ledger)
     users = settings.get("users", [])
     opening_balance = 0.0 if is_restricted else float(settings.get("opening_balance", 0.0))
     enforce_rules = bool(settings.get("enforce_special_rules", True))
@@ -390,16 +536,17 @@ def compute_summary(
     else:
         prev_closing_stats = _compute_cycle_stats(
             raw_expenses, raw_incomes, raw_deductions, raw_cards, raw_hand_debts,
-            raw_settlements, users, prev_s, prev_e, prev_l
+            raw_settlements, users, prev_s, prev_e, prev_l,
+            opening_balance=opening_balance,
         )
         prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
-        if bool(settings.get("auto_closing_snapshot", True)) and today_str >= cur_start and (prev_closing_stats["cycle_total"] > 0 or prev_closing_stats["cycle_income"] > 0):
-            save_closing_snapshot(prev_e, prev_closing_stats)
+        seal_missing_closings(ledger, now)
 
     # Current/selected cycle stats
     cycle_stats = _compute_cycle_stats(
         visible_expenses, visible_incomes, visible_deductions, visible_cards, visible_hand_debts,
-        raw_settlements, users, cycle_start, cycle_end, cycle_label
+        raw_settlements, users, cycle_start, cycle_end, cycle_label,
+        opening_balance=opening_balance,
     )
 
     # Single pass over visible expenses
@@ -541,6 +688,10 @@ def compute_summary(
             })
 
     total_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes), 2)
+    # Tarihi henüz gelmemiş gelir, tarihi gelene kadar kalan paraya (cüzdana) katılmaz.
+    wallet_income = round(
+        sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "") <= today_str), 2
+    )
     monthly_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
 
     total_deductions = round(sum(float(d.get("amount", 0)) for d in visible_deductions), 2)
@@ -564,16 +715,32 @@ def compute_summary(
             if e.get("card_id") == c.get("id") and cycle_start <= e.get("date", "") <= cycle_end
         ), 2)
 
+    fx_rate_warnings: List[Dict[str, Any]] = []
     for hd in visible_hand_debts:
         rem = float(hd.get("remaining_amount", 0))
         asset = hd.get("asset_type", "TRY")
         tl_val = compute_gold_or_fx_tl_value(asset, rem, prices)
-        hd["remaining_tl_value"] = tl_val
-        hd["unit_rate_tl"] = float(prices.get(asset, 1.0)) if asset != "TRY" else 1.0
-        hand_debt_total_tl += tl_val
         hand_debt_paid_tl += compute_hand_debt_paid_tl(hd)
+        if tl_val is None:
+            # Kur girilmedi: yanlış TL (1 TL/birim) yazma; toplama katma ve uyarı ver.
+            hd["rate_missing"] = True
+            hd["remaining_tl_value"] = 0.0
+            hd["unit_rate_tl"] = 0.0
+            if rem > 0:
+                fx_rate_warnings.append({
+                    "id": hd.get("id", ""),
+                    "creditor": hd.get("creditor", ""),
+                    "asset_type": asset,
+                    "remaining_amount": round(rem, 4),
+                })
+        else:
+            hd["rate_missing"] = False
+            hd["remaining_tl_value"] = tl_val
+            hd["unit_rate_tl"] = float(get_asset_rate(asset, prices))
+            hand_debt_total_tl += tl_val
         if hd.get("subtab") == "Altın Borcu" or asset in ["gram_24", "gram_22", "ceyrek", "yarim", "tam", "cumhuriyet"]:
-            gold_debt_total_tl += tl_val
+            if tl_val is not None:
+                gold_debt_total_tl += tl_val
             gold_breakdown[asset] = round(gold_breakdown.get(asset, 0.0) + rem, 2)
 
     hand_debt_total_tl = round(hand_debt_total_tl, 2)
@@ -608,17 +775,26 @@ def compute_summary(
             "total_inflow": 0.0,
             "total_cash_outflow": 0.0,
             "wallet_balance": 0.0,
+            "carryover_balance": 0.0,
+            "cycle_balance": 0.0,
             "credit_card_accumulated_all": 0.0,
             "credit_card_cycle_spend": 0.0,
         }
     else:
-        total_inflow = round(opening_balance + total_income, 2)
+        total_inflow = round(opening_balance + wallet_income, 2)
         total_cash_outflow = round(
             total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
             2,
         )
         wallet_balance = round(total_inflow - total_cash_outflow, 2)
+        # Devreden bakiye: güncel dönemden önceki tarihli akışlar; bu dönem = kalan fark
+        # (tarihsiz kart/borç ödemeleri güncel döneme yazılır). Toplam daima wallet_balance'a eşit.
+        carryover_balance = dated_cash_balance(
+            raw_expenses, raw_incomes, raw_deductions, opening_balance, before=cur_start
+        )
         wallet_payload = {
+            "carryover_balance": carryover_balance,
+            "cycle_balance": round(wallet_balance - carryover_balance, 2),
             "opening_balance": round(opening_balance, 2),
             "total_inflow": total_inflow,
             "total_cash_outflow": total_cash_outflow,
@@ -627,8 +803,9 @@ def compute_summary(
             "credit_card_cycle_spend": cycle_stats["cycle_card_expenses"],
         }
 
-    # Is today cycle_start_day or +1 (and morning closing banner setting is enabled)?
-    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True)) and (now.day in (c_day, c_day + 1))
+    # Dönem başı uyarısı tarihe bağlı değil: ayar açıksa gönderilir; istemci, son görülen/kapatılan
+    # dönemle previous_closing.cycle_end'i karşılaştırıp gösterip göstermeyeceğine karar verir.
+    show_morning_closing_banner = bool(settings.get("show_morning_closing_banner", True))
 
     if is_restricted:
         vis_by_receipt: Dict[str, List[Dict[str, Any]]] = {}
@@ -694,6 +871,8 @@ def compute_summary(
         "monthly_deductions": monthly_deductions,
         "total_cc_debt": total_cc_debt,
         "hand_debt_total_tl": hand_debt_total_tl,
+        "fx_rate_missing": bool(fx_rate_warnings),
+        "fx_rate_warnings": fx_rate_warnings,
         "gold_debt_total_tl": gold_debt_total_tl,
         "gold_breakdown": gold_breakdown,
         "total_all_debts_tl": round(total_cc_debt + hand_debt_total_tl + aidat_unpaid_total, 2),

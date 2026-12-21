@@ -11,6 +11,9 @@ import com.example.defterdar.ui.currentMonthIso
 import com.example.defterdar.ui.todayIso
 import org.json.JSONObject
 
+/** Fatura sayfasındaki "Aidat" sekmesinin sırası (`AddSheetDraft.billSub`). */
+const val BILL_SUB_AIDAT = 2
+
 enum class AddEntryKind(val label: String) {
     EXPENSE("Harcama"),
     INCOME("Gelir"),
@@ -66,7 +69,7 @@ class AddSheetDraft {
     var incomeRepeat by mutableStateOf(false)
 
     // Fatura / Aidat taslağı
-    var billSub by mutableIntStateOf(0) // 0=Ev Faturası, 1=Vodafone, 2=Aidat
+    var billSub by mutableIntStateOf(0) // 0=Ev Faturası, 1=Vodafone, 2=Aidat (BILL_SUB_AIDAT)
     var billDate by mutableStateOf(todayIso())
     var billType by mutableStateOf("Elektrik Faturası")
     var billInstitution by mutableStateOf("")
@@ -129,6 +132,12 @@ class AddSheetDraft {
             }
             4 -> {
                 activeKind = AddEntryKind.DEBT
+                showReceiptScanner = false
+            }
+            5 -> {
+                // Bina Aidatı bölümündeki "+ Ekle": Fatura sayfası Aidat sekmesi seçili açılır.
+                activeKind = AddEntryKind.BILL
+                billSub = BILL_SUB_AIDAT
                 showReceiptScanner = false
             }
         }

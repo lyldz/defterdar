@@ -274,6 +274,142 @@ class DebtsAndWalletTests(unittest.TestCase):
         self.assertEqual(summary["wallet"]["total_cash_outflow"], 0.0)
         self.assertNotIn("archived_debt_payments", safe_ledger)
 
+    def _paid_card(self, statement=5000.0, paid=5000.0):
+        created = defterdar_app.add_credit_card(
+            defterdar_app.CreditCardCreate(
+                card_name="Ekstre Kart", bank_name="Banka",
+                statement_debt=statement, min_payment=500.0, due_date=self.today,
+            ),
+            user_id="user_1",
+        )
+        card_id = created["item"]["id"]
+        defterdar_app.pay_credit_card(
+            card_id, defterdar_app.DebtPaymentInput(amount=paid, date=self.today), user_id="user_1")
+        return card_id
+
+    def test_new_statement_archives_old_payments_keeps_wallet(self):
+        """Ekstre 5.000 ödendi; yeni ekstre 6.000 -> kalan borç 6.000, kasa aynı."""
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card()
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0, new_statement=True), user_id="user_1")
+        self.assertEqual(res["item"]["remaining_debt"], 6000.0)
+        self.assertEqual(res["item"]["paid_amount"], 0.0)
+        self.assertEqual(res["summary"]["total_cc_debt"], 6000.0)
+        self.assertEqual(res["summary"]["wallet"]["wallet_balance"], 5000.0)
+        self.assertEqual(res["summary"]["wallet"]["total_cash_outflow"], 5000.0)
+        arch = storage.load_ledger()["archived_debt_payments"]
+        self.assertEqual(len(arch), 1)
+        self.assertEqual(arch[0]["tl_amount"], 5000.0)
+
+    def test_amount_correction_without_flag_keeps_payments(self):
+        """İşaret yoksa tutar düzeltmesi ödemeleri silmez: 5.000 -> 5.200, 2.000 ödenmişti."""
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card(statement=5000.0, paid=2000.0)
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=5200.0), user_id="user_1")
+        self.assertEqual(res["item"]["paid_amount"], 2000.0)
+        self.assertEqual(res["item"]["remaining_debt"], 3200.0)
+        self.assertEqual(len(res["item"]["payments"]), 1)
+        self.assertFalse(storage.load_ledger().get("archived_debt_payments"))
+        self.assertNotIn("new_statement", storage.load_ledger()["credit_cards"][0])
+
+    def test_new_statement_flag_with_same_amount_still_archives(self):
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card(statement=5000.0, paid=5000.0)
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=5000.0, new_statement=True), user_id="user_1")
+        self.assertEqual(res["item"]["paid_amount"], 0.0)
+        self.assertEqual(res["item"]["remaining_debt"], 5000.0)
+        self.assertEqual(len(storage.load_ledger()["archived_debt_payments"]), 1)
+        self.assertEqual(res["summary"]["wallet"]["wallet_balance"], 5000.0)
+
+    def test_same_statement_amount_keeps_payments(self):
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card(statement=5000.0, paid=2000.0)
+        res = defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=5000.0, notes="x"), user_id="user_1")
+        self.assertEqual(res["item"]["paid_amount"], 2000.0)
+        self.assertEqual(res["item"]["remaining_debt"], 3000.0)
+        self.assertEqual(len(res["item"]["payments"]), 1)
+        self.assertFalse(storage.load_ledger().get("archived_debt_payments"))
+
+    def test_new_statement_then_pay_only_counts_new_payments(self):
+        self._init_ledger(opening_balance=10000.0)
+        card_id = self._paid_card()
+        defterdar_app.update_credit_card(
+            card_id, defterdar_app.CreditCardUpdate(statement_debt=6000.0, new_statement=True), user_id="user_1")
+        res = defterdar_app.pay_credit_card(
+            card_id, defterdar_app.DebtPaymentInput(amount=1000.0, date=self.today), user_id="user_1")
+        self.assertEqual(res["item"]["remaining_debt"], 5000.0)
+        self.assertEqual(res["summary"]["wallet"]["wallet_balance"], 4000.0)
+
+    def _gold_debt(self, amount=10.0):
+        return defterdar_app.add_hand_debt(
+            defterdar_app.HandDebtCreate(
+                subtab="Altın Borcu", creditor="Alacaklı", asset_type="gram_24",
+                asset_label="24 Ayar Gram Altın", borrowed_amount=amount, paid_amount=0.0,
+                borrow_date=self.today,
+            ),
+            user_id="user_1",
+        )
+
+    def test_gold_debt_without_rate_not_counted_as_one_tl_per_unit(self):
+        """Kursuz 10 gram altın borcu 10 TL olarak toplanmaz; uyarı çıkar."""
+        self._init_ledger(opening_balance=1000.0)
+        ledger = storage.load_ledger()
+        ledger["settings"].pop("gold_prices", None)
+        storage.save_ledger(ledger)
+        res = self._gold_debt(10.0)
+        summary = res["summary"]
+        self.assertEqual(summary["hand_debt_total_tl"], 0.0)
+        self.assertEqual(summary["gold_debt_total_tl"], 0.0)
+        self.assertTrue(summary["fx_rate_missing"])
+        self.assertEqual(len(summary["fx_rate_warnings"]), 1)
+        self.assertEqual(summary["fx_rate_warnings"][0]["asset_type"], "gram_24")
+        view, _ = accounting.compute_summary(storage.load_ledger(), viewer_user_id="user_1")
+        item = next(h for h in view["hand_debts"] if h["id"] == res["item"]["id"])
+        self.assertTrue(item["rate_missing"])
+        self.assertEqual(item["remaining_tl_value"], 0.0)
+
+    def test_zero_rate_is_treated_as_missing(self):
+        self._init_ledger(gold_prices={"gram_24": 0.0})
+        summary = self._gold_debt(3.0)["summary"]
+        self.assertTrue(summary["fx_rate_missing"])
+        self.assertEqual(summary["hand_debt_total_tl"], 0.0)
+
+    def test_payment_without_rate_is_rejected_and_changes_nothing(self):
+        """Kur yokken (TL karşılığı da yokken) ödeme sessizce kaydedilmez; açık hata döner."""
+        self._init_ledger(opening_balance=1000.0)
+        ledger = storage.load_ledger()
+        ledger["settings"].pop("gold_prices", None)
+        storage.save_ledger(ledger)
+        debt_id = self._gold_debt(10.0)["item"]["id"]
+        with self.assertRaises(defterdar_app.HTTPException) as ctx:
+            defterdar_app.pay_hand_debt(
+                debt_id, defterdar_app.DebtPaymentInput(amount=2.0, date=self.today), user_id="user_1")
+        self.assertEqual(ctx.exception.status_code, 422)
+        stored = storage.load_ledger()["hand_debts"][0]
+        self.assertEqual(stored["paid_amount"], 0.0)
+        self.assertEqual(stored["remaining_amount"], 10.0)
+        self.assertFalse(stored.get("payments"))
+        # TL karşılığı verilirse ödeme kaydedilir ve cüzdandan düşer
+        res = defterdar_app.pay_hand_debt(
+            debt_id, defterdar_app.DebtPaymentInput(amount=2.0, date=self.today, tl_amount=12000.0), user_id="user_1")
+        self.assertEqual(res["item"]["payments"][0]["tl_amount"], 12000.0)
+        self.assertEqual(res["summary"]["wallet"]["total_cash_outflow"], 12000.0)
+
+    def test_with_rate_everything_works_as_before(self):
+        self._init_ledger(opening_balance=50000.0, gold_prices={"gram_24": 6000.0})
+        res = self._gold_debt(10.0)
+        self.assertFalse(res["summary"]["fx_rate_missing"])
+        self.assertEqual(res["summary"]["hand_debt_total_tl"], 60000.0)
+        self.assertEqual(res["summary"]["gold_debt_total_tl"], 60000.0)
+        paid = defterdar_app.pay_hand_debt(
+            res["item"]["id"], defterdar_app.DebtPaymentInput(amount=2.0, date=self.today), user_id="user_1")
+        self.assertEqual(paid["item"]["payments"][0]["tl_amount"], 12000.0)
+        self.assertEqual(paid["summary"]["hand_debt_total_tl"], 48000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

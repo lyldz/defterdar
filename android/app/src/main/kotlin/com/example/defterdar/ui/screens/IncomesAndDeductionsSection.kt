@@ -46,6 +46,7 @@ import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.computeIncomesCycleSummary
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isDateInCycle
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.theme.DefterdarColors
@@ -93,6 +94,13 @@ fun IncomesAndDeductionsSection(
     var detailTarget by remember { mutableStateOf<IncomeDetailTarget?>(null) }
     var editTarget by remember { mutableStateOf<IncomeEditTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<IncomeDeleteTarget?>(null) }
+
+    val incomes = remember(snapshot.incomes, snapshot.cycleStart, snapshot.cycleEnd) {
+        snapshot.incomes.filter { isDateInCycle(it.date, snapshot.cycleStart, snapshot.cycleEnd) }
+    }
+    val deductions = remember(snapshot.bankDeductions, snapshot.cycleStart, snapshot.cycleEnd) {
+        snapshot.bankDeductions.filter { isDateInCycle(it.date, snapshot.cycleStart, snapshot.cycleEnd) }
+    }
 
     val incomeSummary = remember(snapshot.incomes, snapshot.bankDeductions, snapshot.cycleStart, snapshot.cycleEnd) {
         computeIncomesCycleSummary(
@@ -154,13 +162,13 @@ fun IncomesAndDeductionsSection(
             ) {
                 item {
                     SectionHeader(
-                        title = "Maaş & Ek Gelirler (${snapshot.incomes.size})",
+                        title = "Maaş & Ek Gelirler (${incomes.size})",
                         actionText = "+ Ekle",
                         onActionClick = onAddIncomeClick
                     )
                 }
 
-                if (snapshot.incomes.isEmpty()) {
+                if (incomes.isEmpty()) {
                     item {
                         Text(
                             text = "Kayıtlı gelir bulunmuyor.",
@@ -170,7 +178,7 @@ fun IncomesAndDeductionsSection(
                         )
                     }
                 } else {
-                    itemsIndexed(snapshot.incomes, key = { _, inc -> inc.id }) { idx, inc ->
+                    itemsIndexed(incomes, key = { _, inc -> inc.id }) { idx, inc ->
                         val openEdit = {
                             editTarget = IncomeEditTarget(
                                 "Geliri Düzenle",
@@ -218,7 +226,7 @@ fun IncomesAndDeductionsSection(
                                     }
                                 )
                             }
-                            if (idx < snapshot.incomes.lastIndex) {
+                            if (idx < incomes.lastIndex) {
                                 HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                             }
                         }
@@ -227,10 +235,10 @@ fun IncomesAndDeductionsSection(
 
                 item {
                     Spacer(Modifier.height(DefterdarSpacing.Md))
-                    SectionHeader(title = "Banka & KMH Kesintileri (${snapshot.bankDeductions.size})")
+                    SectionHeader(title = "Banka & KMH Kesintileri (${deductions.size})")
                 }
 
-                if (snapshot.bankDeductions.isEmpty()) {
+                if (deductions.isEmpty()) {
                     item {
                         Text(
                             text = "Kayıtlı banka kesintisi bulunmuyor.",
@@ -240,7 +248,7 @@ fun IncomesAndDeductionsSection(
                         )
                     }
                 } else {
-                    itemsIndexed(snapshot.bankDeductions, key = { _, d -> d.id }) { idx, d ->
+                    itemsIndexed(deductions, key = { _, d -> d.id }) { idx, d ->
                         val openEdit = {
                             editTarget = IncomeEditTarget(
                                 "Kesintiyi Düzenle",
@@ -289,7 +297,7 @@ fun IncomesAndDeductionsSection(
                                     }
                                 )
                             }
-                            if (idx < snapshot.bankDeductions.lastIndex) {
+                            if (idx < deductions.lastIndex) {
                                 HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                             }
                         }

@@ -54,6 +54,7 @@ import com.example.defterdar.ui.components.EditField
 import com.example.defterdar.ui.components.EditKind
 import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
+import com.example.defterdar.ui.SettlementBalance
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.theme.DefterdarColors
@@ -105,7 +106,7 @@ fun DebtsScreen(
     onDeleteCreditCard: (String) -> Unit,
     onAddDebtClick: () -> Unit,
     onEditRecord: suspend (String, Map<String, Any>) -> Boolean,
-    onAddSettlement: suspend (String, Double, String) -> Boolean = { _, _, _ -> false }
+    onAddSettlement: suspend (String, Double, String, String, String) -> Boolean = { _, _, _, _, _ -> false }
 ) {
     val cur = snapshot.settings.currency
     val scope = rememberCoroutineScope()
@@ -176,11 +177,19 @@ fun DebtsScreen(
                                     Text(h.notes, style = DefterdarType.Caption, color = DefterdarColors.InkMuted)
                                 }
                             }
-                            Text(
-                                text = formatMoney(h.remainingTlValue, privacyMode, cur),
-                                style = DefterdarType.AmountBody,
-                                color = if (h.remainingTlValue > 0.0) DefterdarColors.Danger else DefterdarColors.Income
-                            )
+                            if (h.rateMissing) {
+                                Text(
+                                    text = "Kur girilmedi",
+                                    style = DefterdarType.AmountBody,
+                                    color = DefterdarColors.Danger
+                                )
+                            } else {
+                                Text(
+                                    text = formatMoney(h.remainingTlValue, privacyMode, cur),
+                                    style = DefterdarType.AmountBody,
+                                    color = if (h.remainingTlValue > 0.0) DefterdarColors.Danger else DefterdarColors.Income
+                                )
+                            }
                         }
 
                         Box(
@@ -383,6 +392,7 @@ fun DebtsScreen(
                                                 EditField("bank_name", "Banka", c.bankName),
                                                 EditField("card_name", "Kart Adı / Dönem", c.cardName),
                                                 EditField("statement_debt", "Dönem Borcu", plainDebtNum(c.statementDebt), EditKind.MONEY),
+                                                EditField("new_statement", "Yeni ekstre (önceki ödemeler kapansın)", "false", EditKind.CHECK),
                                                 EditField("min_payment", "Asgari", plainDebtNum(c.minPayment), EditKind.MONEY),
                                                 EditField("due_date", "Son Ödeme", c.dueDate, EditKind.DATE)
                                             )
@@ -425,7 +435,7 @@ fun DebtsScreen(
 
             // 3. ORTAK EV MAHSUPLAŞMA (2. Kullanıcı)
             item {
-                val halfShare = snapshot.cycleOrtak / 2.0
+                val settlementNet = snapshot.settlementNet
                 Spacer(Modifier.height(DefterdarSpacing.Sm))
                 HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
                 Spacer(Modifier.height(DefterdarSpacing.Sm))
@@ -442,13 +452,17 @@ fun DebtsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Bu dönem ortak pay (1/2)", style = DefterdarType.Body, color = DefterdarColors.InkSecondary)
-                        Text("${snapshot.user2Name} → ${snapshot.user1Name}", style = DefterdarType.Caption, color = DefterdarColors.InkMuted)
+                        Text("Ortak hesap kalanı", style = DefterdarType.Body, color = DefterdarColors.InkSecondary)
+                        Text(SettlementBalance.directionLabel(snapshot), style = DefterdarType.Caption, color = DefterdarColors.InkMuted)
                     }
                     Text(
-                        text = formatMoney(halfShare, privacyMode, cur),
+                        text = formatMoney(SettlementBalance.amount(settlementNet), privacyMode, cur),
                         style = DefterdarType.AmountTitle,
-                        color = DefterdarColors.Income
+                        color = when {
+                            SettlementBalance.isSettled(settlementNet) -> DefterdarColors.InkSecondary
+                            settlementNet > 0 -> DefterdarColors.Income
+                            else -> DefterdarColors.Danger
+                        }
                     )
                 }
                 if (snapshot.settlements.isNotEmpty()) {
@@ -527,7 +541,12 @@ fun DebtsScreen(
                                 onPayHandDebt(target.id, amt, dateStr.trim())
                             }
                             saving = false
-                            if (ok) payTarget = null else err = "Ödeme kaydedilemedi."
+                            if (ok) payTarget = null else {
+                                val rateMissing = !target.isCreditCard &&
+                                    snapshot.handDebts.any { it.id == target.id && it.rateMissing }
+                                err = if (rateMissing) "Bu varlık için kur girilmemiş. Önce Kurlar bölümünden kuru girin."
+                                else "Ödeme kaydedilemedi."
+                            }
                         }
                     },
                     enabled = !saving,
@@ -567,7 +586,8 @@ fun DebtsScreen(
     }
 
     if (showSettlementSheet) {
-        val suggested = (snapshot.cycleOrtak / 2.0).let { if (it > 0) String.format(Locale.US, "%.2f", it) else "" }
+        val suggested = SettlementBalance.suggestedAmountText(snapshot.settlementNet)
+        val settleDirection = SettlementBalance.direction(snapshot.settlementNet)
         var amtStr by remember(showSettlementSheet) { mutableStateOf(suggested) }
         var notesStr by remember { mutableStateOf("") }
         var err by remember { mutableStateOf("") }
@@ -589,7 +609,7 @@ fun DebtsScreen(
             ) {
                 Text("Ortak Ev Mahsuplaşma Kaydı", style = DefterdarType.Title, color = DefterdarColors.InkPrimary)
                 Text(
-                    "${snapshot.user2Name} → ${snapshot.user1Name} • Dönem: ${snapshot.cycleLabel.ifBlank { snapshot.cycleStart }}",
+                    "${SettlementBalance.directionLabel(snapshot)} • Dönem: ${snapshot.cycleLabel.ifBlank { snapshot.cycleStart }}",
                     style = DefterdarType.Caption,
                     color = DefterdarColors.InkSecondary
                 )
@@ -620,7 +640,11 @@ fun DebtsScreen(
                         }
                         scope.launch {
                             saving = true
-                            val ok = onAddSettlement(snapshot.cycleStart, amt, notesStr.trim())
+                            val ok = onAddSettlement(
+                                snapshot.cycleStart, amt, notesStr.trim(),
+                                (settleDirection ?: (SettlementBalance.FROM_USER_2 to SettlementBalance.FROM_USER_1)).first,
+                                (settleDirection ?: (SettlementBalance.FROM_USER_2 to SettlementBalance.FROM_USER_1)).second
+                            )
                             saving = false
                             if (ok) showSettlementSheet = false else err = "Mahsuplaşma kaydedilemedi."
                         }

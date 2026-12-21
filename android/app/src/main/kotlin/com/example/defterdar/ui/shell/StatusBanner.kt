@@ -26,7 +26,7 @@ import com.example.defterdar.update.UpdaterStatus
 
 /**
  * Tek seferde yalnız bir bant gösterir.
- * Öncelik sırası: Ağ hatası > Çevrimdışı kuyruk > Çevrimdışı önizleme > Uygulama güncellemesi.
+ * Öncelik sırası: Ağ hatası > Çevrimdışı kuyruk > Eski dönem uyarısı > Çevrimdışı önizleme > Uygulama güncellemesi.
  */
 @Composable
 fun StatusBanner(
@@ -34,6 +34,7 @@ fun StatusBanner(
     pendingOutboxCount: Int,
     isOfflinePreview: Boolean,
     offlineCachedAtMs: Long,
+    staleCycleLabel: String?,
     availableUpdate: AppReleaseInfo?,
     updateStatus: UpdaterStatus,
     onRetry: () -> Unit,
@@ -82,6 +83,16 @@ fun StatusBanner(
                 bgColor = DefterdarColors.AccentSoft,
                 fgColor = DefterdarColors.Accent,
                 onAction = onFlushOutbox
+            )
+        }
+
+        staleCycleLabel != null -> {
+            BannerRow(
+                text = "Eski dönem verisi • $staleCycleLabel",
+                actionLabel = "Yenile",
+                bgColor = DefterdarColors.DangerSoft,
+                fgColor = DefterdarColors.DangerDark,
+                onAction = onRetry
             )
         }
 

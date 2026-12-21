@@ -68,6 +68,8 @@ Sistem iki parçadan oluşur:
 - Ayarları JSON olarak dışa/içe aktarma ve varsayılanlara sıfırlama
 - Defteri tek dokunuşla özel GitHub deposuna gönderme
 
+Defter dosyası bozulursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` yalnızca doğrulamadan geçen, geri yüklenebilir günlük yedekleri listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır. O günün yedeği bozuksa sonraki kayıtta kenara alınıp sağlam defterden yeniden yazılır; yedek hiç yazılamazsa kayıt `503` ile reddedilir.
+
 ## Teknoloji Yığını ve Mimari
 
 | Katman | Teknoloji |
@@ -157,6 +159,8 @@ curl http://localhost:8765/
 > [!WARNING]
 > Sunucu düz HTTP ile çalışır ve `--host 0.0.0.0` tüm ağ arayüzlerini dinler. İnternete doğrudan açmayın; yerel ağda veya Tailscale gibi özel bir ağda kullanın. İlk girişten sonra varsayılan PIN kodlarını (`storage.py` içinde tanımlıdır) mutlaka değiştirin.
 
+PIN girişi varsayılan olarak beş hatalı denemeden sonra beş dakika kilitlenir. Eşik ve süre sunucu ortam değişkenleriyle ayarlanabilir: `PIN_LOGIN_MAX_ATTEMPTS` (1–100) ve `PIN_LOGIN_LOCKOUT_SECONDS` (1–86400).
+
 ### Android uygulaması
 
 **Hazır APK:** Deponun GitHub Releases sayfasından son `defterdar-v*.apk` dosyasını indirip kurun.
@@ -222,15 +226,11 @@ Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar
 > [!CAUTION]
 > Defter ve yüklenen fişler gerçek finansal veri içerir. Depoyu herkese açık yapmayın.
 
-### Bozuk defter kurtarma
-
-Defter JSON'u bozuksa API, normal istekleri `503` ile durdurur ve `/api/recovery/status` yanıtında kurtarma durumunu ve şema doğrulamasından geçen yedekleri bildirir. `/api/recovery/restore` üzerinden seçilen yedek, o yedekteki 1. kullanıcı PIN'i doğrulandıktan sonra açıkça geri yüklenir; bozuk dosya önce yedekler klasöründe saklanır. Günlük yedek yazılamazsa kayıt işlemi başarısız olur ve mevcut defter değiştirilmez.
-
 ### Testler
 
 ```bash
-# Sunucu birim testleri
-.venv/bin/python -m unittest -v test_settings.py test_updates.py test_ocr.py test_goals_and_rates.py
+# Sunucu birim testleri (tüm test_*.py dosyaları; CI de aynı komutu çalıştırır)
+.venv/bin/python -m unittest discover -v -p "test_*.py"
 
 # Android birim testleri
 cd android && ./gradlew testDebugUnitTest

@@ -15,6 +15,7 @@ from fastapi import HTTPException, Response, UploadFile
 import accounting
 import app as defterdar_app
 import storage
+from PIL import Image
 
 
 class User2PermissionsTests(unittest.TestCase):
@@ -95,10 +96,11 @@ class User2PermissionsTests(unittest.TestCase):
             defterdar_app.AidatCreate(month_key=self.today[:7], amount=500.0, status="unpaid"),
             user_id="user_1",
         )["item"]
-        stl = defterdar_app.add_settlement(
-            defterdar_app.SettlementCreate(cycle_start=self.today, amount=100.0),
-            user_id="user_1",
-        )["item"]
+        stl = {"id": "stl_seed0001", "cycle_start": self.today, "amount": 100.0,
+               "from_user": "user_2", "to_user": "user_1", "date": self.today, "notes": ""}
+        seeded = storage.load_ledger()
+        seeded.setdefault("settlements", []).insert(0, stl)
+        storage.save_ledger(seeded)
         cst = defterdar_app.add_custom_entry(
             defterdar_app.CustomEntryCreate(
                 tab_name="Özel", date=self.today, title="Örnek Özel Not", amount=777.0
@@ -307,7 +309,11 @@ class User2PermissionsTests(unittest.TestCase):
         self.assertEqual(s1["wallet"]["opening_balance"], 25000.0)
         self.assertGreater(s1["vodafone_all_total"], 0.0)
         self.assertGreater(s1["tas_ocagi_all_total"], 0.0)
-        self.assertEqual(len(s1["closings_archive"]), 1)
+        # Elle yazılan arşiv ile sunucunun kendiliğinden kapattığı geçmiş dönem (2024-03 harcaması)
+        self.assertEqual(
+            sorted(c["cycle_end"] for c in s1["closings_archive"]),
+            ["2024-04-14", "2025-11-14"],
+        )
 
     def test_user2_uploads_isolation_and_own_parse_pdf(self):
         self._seed_full_ledger()
@@ -323,12 +329,20 @@ class User2PermissionsTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 403)
 
         # 2. kullanıcı parse-pdf ile kendi dosyasını yükleyebilir (u2_ öneki alır) ve okuyabilir
-        upload = UploadFile(filename="fis.txt", file=io.BytesIO(b"BIM MARKET\nSUT 45,00\n"))
-        parsed = asyncio.run(
-            defterdar_app.parse_uploaded_pdf(file=upload, raw_text=None, default_date=None, user_id="user_2")
-        )
-        self.assertEqual(parsed["filename"], "fis.txt")
-        saved_u2 = [p.name for p in self.uploads_dir.glob("u2_*_fis.txt")]
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (2, 2)).save(image_buffer, format="JPEG")
+        upload = UploadFile(filename="fis.jpg", file=io.BytesIO(image_buffer.getvalue()))
+        with patch.object(defterdar_app, "extract_text_from_image", return_value=""):
+            parsed = asyncio.run(
+                defterdar_app.parse_uploaded_pdf(
+                    file=upload,
+                    raw_text="BIM MARKET\nSUT 45,00",
+                    default_date=None,
+                    user_id="user_2",
+                )
+            )
+        self.assertEqual(parsed["filename"], "fis.jpg")
+        saved_u2 = [p.name for p in self.uploads_dir.glob("u2_*_fis.jpg")]
         self.assertEqual(len(saved_u2), 1)
         resp2 = defterdar_app.get_receipt_image(saved_u2[0], user_id="user_2")
         self.assertEqual(Path(resp2.path).name, saved_u2[0])
@@ -581,7 +595,7 @@ class User2PermissionsTests(unittest.TestCase):
             ("POST", "/api/parse-pdf"),
             ("GET", "/api/app/latest-release"),
             ("GET", "/api/app/download-apk/{tag}"),
-            ("GET", "/api/recovery/status"),
+            ("GET", "/api/recovery"),
             ("POST", "/api/recovery/restore"),
         }
         owner_only = {

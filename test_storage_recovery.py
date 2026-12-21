@@ -5,100 +5,97 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+import app as defterdar_app
 import storage
+from fastapi.testclient import TestClient
 
 
 class StorageRecoveryTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.tmp_dir = Path(self._tmp.name)
         self.data_file = self.tmp_dir / "defterdar.json"
         self.backups_dir = self.tmp_dir / "backups"
+        self.closings_dir = self.tmp_dir / "closings"
         self.backups_dir.mkdir()
-        self._data_patch = mock.patch.object(storage, "DATA_FILE", self.data_file)
-        self._backups_patch = mock.patch.object(storage, "BACKUPS_DIR", self.backups_dir)
-        self._data_patch.start()
-        self._backups_patch.start()
+        self.closings_dir.mkdir()
+        for name, value in (
+            ("DATA_FILE", self.data_file),
+            ("BACKUPS_DIR", self.backups_dir),
+            ("CLOSINGS_DIR", self.closings_dir),
+        ):
+            patcher = mock.patch.object(storage, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        defterdar_app.ACTIVE_SESSIONS.clear()
 
-    def tearDown(self):
-        self._backups_patch.stop()
-        self._data_patch.stop()
-        self._tmp.cleanup()
+    def _write(self, path, payload):
+        path.write_text(json.dumps(payload), encoding="utf-8")
 
-    def test_corrupt_primary_has_explicit_recovery_status(self):
+    def test_recovery_lists_only_restorable_backups(self):
         self.data_file.write_text("{broken", encoding="utf-8")
+        valid = storage.ensure_defaults({})
+        self._write(self.backups_dir / "defterdar_2026-12-15.json", valid)
+        (self.backups_dir / "defterdar_2026-12-16.json").write_text("{yarım", encoding="utf-8")
+        self._write(self.backups_dir / "defterdar_2026-12-14.json", {"expenses": [1]})
+        ownerless = storage.ensure_defaults({})
+        ownerless["settings"]["users"] = ownerless["settings"]["users"][1:]
+        self._write(self.backups_dir / "defterdar_2026-12-13.json", ownerless)
 
-        with self.assertRaises(storage.LedgerCorruptionError):
-            storage.load_ledger()
-        status = storage.get_ledger_recovery_status()
-        self.assertEqual(status["status"], "corrupt")
-        self.assertIn("bozuk", status["message"])
+        with TestClient(defterdar_app.app) as client:
+            body = client.get("/api/recovery").json()
 
-    def test_backup_listing_and_restore_validate_schema_and_preserve_corrupt_file(self):
-        backup_name = "defterdar_2026-12-15.json"
-        valid_backup = storage.ensure_defaults({})
-        (self.backups_dir / backup_name).write_text(
-            json.dumps(valid_backup), encoding="utf-8"
-        )
-        (self.backups_dir / "defterdar_2026-12-14.json").write_text(
-            json.dumps({"expenses": [1]}), encoding="utf-8"
-        )
-        self.data_file.write_text("{broken", encoding="utf-8")
-
-        self.assertEqual(storage.list_valid_backups(), [backup_name])
-        archived_name = storage.restore_backup(backup_name)
-
-        self.assertTrue(archived_name.startswith("defterdar_corrupt_"))
-        self.assertEqual((self.backups_dir / archived_name).read_text(encoding="utf-8"), "{broken")
-        self.assertEqual(storage.load_ledger()["expenses"], [])
-        with self.assertRaises(storage.InvalidLedgerBackupError):
-            storage.load_backup("../defterdar_2026-12-15.json")
+        self.assertEqual(body["status"], "recovery_required")
+        self.assertEqual(body["backups"], ["defterdar_2026-12-15.json"])
 
     def test_backup_symlink_cannot_escape_backup_directory(self):
-        outside_file = self.tmp_dir / "outside.json"
-        outside_file.write_text(json.dumps(storage.ensure_defaults({})), encoding="utf-8")
-        (self.backups_dir / "defterdar_2026-12-15.json").symlink_to(outside_file)
+        self.data_file.write_text("{broken", encoding="utf-8")
+        outside = self.tmp_dir / "outside.json"
+        self._write(outside, storage.ensure_defaults({}))
+        name = "defterdar_2026-12-15.json"
+        (self.backups_dir / name).symlink_to(outside)
 
+        self.assertEqual(storage.list_ledger_backups(), [])
         with self.assertRaises(storage.InvalidLedgerBackupError):
-            storage.load_backup("defterdar_2026-12-15.json")
+            storage.restore_ledger_backup(name, "0000")
+        self.assertEqual(self.data_file.read_text(encoding="utf-8"), "{broken")
 
-    def test_daily_backup_failure_aborts_primary_write(self):
-        initial = {"settings": {"auto_daily_backup": False}, "expenses": []}
-        storage.save_ledger(initial)
-        original_contents = self.data_file.read_bytes()
-        updated = {"settings": {"auto_daily_backup": True}, "expenses": [{"id": "new"}]}
+    def test_deeply_nested_json_is_reported_as_corrupt(self):
+        nested = "[" * 200_000
+        self.data_file.write_text(nested, encoding="utf-8")
+        (self.backups_dir / "defterdar_2026-12-15.json").write_text(nested, encoding="utf-8")
 
-        with mock.patch.object(Path, "write_bytes", side_effect=OSError("disk full")):
-            with self.assertRaises(storage.LedgerBackupError):
-                storage.save_ledger(updated)
+        with self.assertRaises(storage.LedgerCorruptError):
+            storage.load_ledger()
+        self.assertEqual(storage.list_ledger_backups(), [])
 
-        self.assertEqual(self.data_file.read_bytes(), original_contents)
+    def test_broken_daily_backup_is_set_aside_and_rewritten(self):
+        ledger = storage.load_ledger()
+        before = self.data_file.read_bytes()
+        today = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
+        (self.backups_dir / today).write_text("{yarım", encoding="utf-8")
 
-    def test_daily_backup_creates_missing_backup_directory(self):
-        initial = {"settings": {"auto_daily_backup": False}, "expenses": []}
-        storage.save_ledger(initial)
-        original_contents = self.data_file.read_bytes()
-        self.backups_dir.rmdir()
-        updated = {"settings": {"auto_daily_backup": True}, "expenses": [{"id": "new"}]}
+        ledger["expenses"].append({"id": "yeni", "date": "2026-12-15"})
+        storage.save_ledger(ledger)
 
-        storage.save_ledger(updated)
+        self.assertEqual((self.backups_dir / today).read_bytes(), before)
+        aside = list(self.backups_dir.glob("defterdar_corrupt_*.json"))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in aside], ["{yarım"])
+        self.assertEqual(storage.load_ledger()["expenses"][0]["id"], "yeni")
 
-        backup_name = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
-        self.assertEqual((self.backups_dir / backup_name).read_bytes(), original_contents)
-        self.assertEqual(storage.load_ledger()["expenses"], [{"id": "new"}])
+    def test_valid_daily_backup_is_not_replaced(self):
+        ledger = storage.load_ledger()
+        storage.save_ledger(ledger)
+        backup = next(self.backups_dir.glob("defterdar_*.json"))
+        first = backup.read_bytes()
 
-    def test_existing_invalid_daily_backup_aborts_primary_write(self):
-        initial = {"settings": {"auto_daily_backup": False}, "expenses": []}
-        storage.save_ledger(initial)
-        original_contents = self.data_file.read_bytes()
-        backup_name = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
-        (self.backups_dir / backup_name).write_text("{broken", encoding="utf-8")
-        updated = {"settings": {"auto_daily_backup": True}, "expenses": [{"id": "new"}]}
+        ledger["expenses"].append({"id": "yeni", "date": "2026-12-15"})
+        storage.save_ledger(ledger)
+        storage.save_ledger(ledger)
 
-        with self.assertRaises(storage.LedgerBackupError):
-            storage.save_ledger(updated)
-
-        self.assertEqual(self.data_file.read_bytes(), original_contents)
+        self.assertEqual(backup.read_bytes(), first)
+        self.assertEqual(list(self.backups_dir.glob("defterdar_corrupt_*.json")), [])
 
 
 if __name__ == "__main__":

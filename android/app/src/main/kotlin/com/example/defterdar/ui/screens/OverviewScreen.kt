@@ -44,6 +44,8 @@ import com.example.defterdar.R
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.shouldShowClosingBanner
+import com.example.defterdar.ui.recentCycleExpenses
 import com.example.defterdar.ui.motion.AnimatedBalanceText
 import com.example.defterdar.ui.motion.pressScale
 import com.example.defterdar.ui.theme.DefterdarColors
@@ -72,7 +74,9 @@ fun OverviewScreen(
     onOpenExpensesWithScope: (String) -> Unit,
     onOpenAnalysis: () -> Unit,
     onOpenBills: () -> Unit,
-    onOpenDebts: () -> Unit
+    onOpenDebts: () -> Unit,
+    dismissedClosingCycleEnd: String? = null,
+    onDismissClosing: () -> Unit = {}
 ) {
     val cur = snapshot.settings.currency
     val reducedMotion = LocalReducedMotion.current
@@ -107,7 +111,7 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Kalan para",
+                            text = "Dönem geliri − gideri",
                             style = DefterdarType.Body,
                             color = DefterdarColors.InkSecondary
                         )
@@ -120,11 +124,11 @@ fun OverviewScreen(
                     }
 
                     AnimatedBalanceText(
-                        amount = snapshot.walletBalance,
+                        amount = snapshot.cycleIncome - snapshot.cycleDeductions - snapshot.cycleTotal,
                         privacyMode = privacyMode,
                         currency = cur,
                         style = DefterdarType.Amount,
-                        color = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
+                        color = if (snapshot.cycleIncome - snapshot.cycleDeductions - snapshot.cycleTotal < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
                     )
 
                     if (remainingDays != null) {
@@ -161,6 +165,35 @@ fun OverviewScreen(
                         )
                     }
 
+                    if (snapshot.totalCcDebt > 0.0) {
+                        val afterCardDebt = snapshot.walletBalance - snapshot.totalCcDebt
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenDebts() }
+                                .padding(top = DefterdarSpacing.Xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Kart borcu çıkınca kalan",
+                                style = DefterdarType.Caption,
+                                color = DefterdarColors.InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(DefterdarSpacing.Sm))
+                            Text(
+                                text = formatMoney(afterCardDebt, privacyMode, cur),
+                                style = DefterdarType.AmountCaption,
+                                color = if (afterCardDebt < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = showBalanceDetails,
                         enter = expandVertically(DefterdarMotion.tabSpec(reducedMotion)) + fadeIn(DefterdarMotion.tabSpec(reducedMotion)),
@@ -175,15 +208,33 @@ fun OverviewScreen(
                             Spacer(Modifier.height(DefterdarSpacing.Sm))
 
                             BalanceDetailRow(
+                                label = "Devreden bakiye",
+                                value = formatMoney(snapshot.carryoverBalance, privacyMode, cur),
+                                valueColor = if (snapshot.carryoverBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkSecondary
+                            )
+                            BalanceDetailRow(
+                                label = "Hesapta kalan (devreden + bu dönem)",
+                                value = formatMoney(snapshot.walletBalance, privacyMode, cur),
+                                valueColor = if (snapshot.walletBalance < 0.0) DefterdarColors.Danger else DefterdarColors.InkPrimary
+                            )
+                            BalanceDetailRow(
                                 label = "Giren",
-                                value = "+${formatMoney(snapshot.walletInflow, privacyMode, cur)}",
+                                value = "+${formatMoney(snapshot.cycleIncome, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Income
                             )
                             BalanceDetailRow(
                                 label = "Çıkan",
-                                value = "−${formatMoney(snapshot.walletOutflow, privacyMode, cur)}",
+                                value = "−${formatMoney(snapshot.cycleDeductions + snapshot.cycleTotal, privacyMode, cur)}",
                                 valueColor = DefterdarColors.Expense
                             )
+                            if (snapshot.totalCcDebt > 0.0) {
+                                BalanceDetailRow(
+                                    label = "Kalan kart borcu",
+                                    value = formatMoney(snapshot.totalCcDebt, privacyMode, cur),
+                                    valueColor = DefterdarColors.Expense,
+                                    onClick = onOpenDebts
+                                )
+                            }
                             if (snapshot.cardCycleSpend > 0.0) {
                                 BalanceDetailRow(
                                     label = "Kartlarda biriken",
@@ -212,7 +263,10 @@ fun OverviewScreen(
             }
 
             // 2. TEK UYARI (en fazla bir öncelikli satır)
-            val alert = pickPrimaryAlert(snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts)
+            val alert = pickPrimaryAlert(
+                snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts,
+                dismissedClosingCycleEnd, onDismissClosing
+            )
             if (alert != null) {
                 item {
                     val alertInteraction = remember { MutableInteractionSource() }
@@ -259,12 +313,18 @@ fun OverviewScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_chevron_right),
-                                contentDescription = "Aç",
-                                tint = fg,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (alert.onDismiss != null) {
+                                TextButton(onClick = alert.onDismiss) {
+                                    Text("Kapat", style = DefterdarType.Caption, color = fg)
+                                }
+                            } else {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_chevron_right),
+                                    contentDescription = "Aç",
+                                    tint = fg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -272,7 +332,7 @@ fun OverviewScreen(
 
             // 3. SON 5 İŞLEM (düz liste, ince çizgiyle ayrılmış, kutu içinde kutu yok)
             item {
-                val recent = snapshot.expenses.take(5)
+                val recent = recentCycleExpenses(snapshot.expenses, snapshot.cycleStart, snapshot.cycleEnd)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -284,7 +344,7 @@ fun OverviewScreen(
                             style = DefterdarType.Title,
                             color = DefterdarColors.InkPrimary
                         )
-                        if (snapshot.expenses.isNotEmpty()) {
+                        if (recent.isNotEmpty()) {
                             TextButton(onClick = { onOpenExpensesWithScope("") }) {
                                 Text(
                                     text = "Tümü ›",
@@ -388,7 +448,8 @@ fun OverviewScreen(
 private data class OverviewAlert(
     val text: String,
     val isDanger: Boolean,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val onDismiss: (() -> Unit)? = null
 )
 
 private fun pickPrimaryAlert(
@@ -397,7 +458,9 @@ private fun pickPrimaryAlert(
     currency: String,
     onOpenBills: () -> Unit,
     onOpenAnalysis: () -> Unit,
-    onOpenDebts: () -> Unit
+    onOpenDebts: () -> Unit,
+    dismissedClosingCycleEnd: String?,
+    onDismissClosing: () -> Unit
 ): OverviewAlert? {
     if (snapshot.aidatUnpaidCount > 0) {
         return OverviewAlert(
@@ -406,12 +469,13 @@ private fun pickPrimaryAlert(
             onClick = onOpenBills
         )
     }
-    if (snapshot.showMorningClosingBanner && snapshot.previousClosing != null) {
-        val prev = snapshot.previousClosing
+    if (shouldShowClosingBanner(snapshot.showMorningClosingBanner, snapshot.previousClosing, dismissedClosingCycleEnd)) {
+        val prev = snapshot.previousClosing!!
         return OverviewAlert(
             text = "Önceki dönem (${prev.cycleLabel}): ${formatMoney(prev.cycleTotal, privacyMode, currency)}",
             isDanger = false,
-            onClick = onOpenAnalysis
+            onClick = onOpenAnalysis,
+            onDismiss = onDismissClosing
         )
     }
     if (!snapshot.tasOcagiDone && snapshot.tasOcagiRecords.isNotEmpty()) {

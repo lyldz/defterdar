@@ -76,6 +76,8 @@ data class HandDebtItem(
     val paidAmount: Double = 0.0,
     val remainingAmount: Double,
     val remainingTlValue: Double,
+    /** Altın/döviz kuru girilmemişse true: TL karşılığı hesaplanamaz (0 TL değil, bilinmiyor). */
+    val rateMissing: Boolean = false,
     val borrowDate: String,
     val notes: String = ""
 )
@@ -159,18 +161,24 @@ data class AuthStatus(
     val currency: String = "TRY"
 )
 
+class LedgerParseException(cause: Throwable) : Exception("Sunucu yanıtı okunamadı", cause)
+
 data class CycleOption(
     val start: String,
     val end: String,
-    val label: String
+    val label: String,
+    val isCurrent: Boolean = false
 )
 
 data class PreviousClosing(
     val cycleLabel: String = "",
+    val cycleEnd: String = "",
     val cycleTotal: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
-    val cycleIncome: Double = 0.0
+    val cycleIncome: Double = 0.0,
+    /** Önceki dönemin sunucu net hesaplaşma borcu (settlement.net_balance). */
+    val settlementNet: Double = 0.0
 )
 
 data class LedgerSnapshot(
@@ -183,9 +191,14 @@ data class LedgerSnapshot(
     val walletInflow: Double = 0.0,
     val walletOutflow: Double = 0.0,
     val walletBalance: Double = 0.0,
+    val carryoverBalance: Double = 0.0,
+    val cycleBalance: Double = 0.0,
     val cardCycleSpend: Double = 0.0,
     val cycleOrtak: Double = 0.0,
     val cycleSahsi: Double = 0.0,
+    val cycleIncome: Double = 0.0,
+    val cycleDeductions: Double = 0.0,
+    val cycleTotal: Double = 0.0,
     val tasOcagiCycle: Double = 0.0,
     val tasOcagiDone: Boolean = false,
     val tasOcagiAllTotal: Double = 0.0,
@@ -230,6 +243,8 @@ data class LedgerSnapshot(
     val recurring: List<RecurringItem> = emptyList(),
     val hiddenCategories: List<String> = emptyList(),
     val settlements: List<SettlementItem> = emptyList(),
+    /** Sunucunun net hesaplaşma borcu (settlement.net_balance): + 2. kullanıcı → 1., − 1. → 2., 0 denk. */
+    val settlementNet: Double = 0.0,
     val user1Name: String = "1. Kullanıcı",
     val user2Name: String = "2. Kullanıcı",
     val user2Enabled: Boolean = false,
@@ -366,7 +381,12 @@ object DefterdarApi {
             if (code == 401) return@withContext Result.failure(Exception("LOCKED"))
             if (code !in 200..299) return@withContext Result.failure(Exception("Sunucu hatası: $code"))
 
-            val snapshot = parseLedgerSnapshot(text)
+            val snapshot = try {
+                parseLedgerSnapshot(text)
+            } catch (e: org.json.JSONException) {
+                // Sunucuya ulaşıldı ama yanıt okunamadı: bu çevrimdışı değil, ayrı bir hata.
+                return@withContext Result.failure(LedgerParseException(e))
+            }
             if (cycleStart.isNullOrBlank()) {
                 lastRawLedgerJson = text
             }
@@ -426,7 +446,8 @@ object DefterdarApi {
                 CycleOption(
                     start = c.optString("start", ""),
                     end = c.optString("end", ""),
-                    label = c.optString("label", "")
+                    label = c.optString("label", ""),
+                    isCurrent = c.optBoolean("is_current", false)
                 )
             }
 
@@ -434,10 +455,12 @@ object DefterdarApi {
             val prevClosing = prevObj?.let {
                 PreviousClosing(
                     cycleLabel = it.optString("cycle_label", ""),
+                    cycleEnd = it.optString("cycle_end", ""),
                     cycleTotal = it.optDouble("cycle_total", 0.0),
                     cycleOrtak = it.optDouble("cycle_ortak_total", 0.0),
                     cycleSahsi = it.optDouble("cycle_sahsi_total", 0.0),
-                    cycleIncome = it.optDouble("cycle_income", 0.0)
+                    cycleIncome = it.optDouble("cycle_income", 0.0),
+                    settlementNet = it.optJSONObject("settlement")?.optDouble("net_balance", 0.0) ?: 0.0
                 )
             }
 
@@ -518,6 +541,7 @@ object DefterdarApi {
                     paidAmount = h.optDouble("paid_amount", 0.0),
                     remainingAmount = h.optDouble("remaining_amount", 0.0),
                     remainingTlValue = h.optDouble("remaining_tl_value", 0.0),
+                    rateMissing = h.optBoolean("rate_missing", false),
                     borrowDate = h.optString("borrow_date", ""),
                     notes = h.optString("notes", "")
                 )
@@ -674,9 +698,14 @@ object DefterdarApi {
                 walletInflow = w.optDouble("total_inflow", 0.0),
                 walletOutflow = w.optDouble("total_cash_outflow", 0.0),
                 walletBalance = w.optDouble("wallet_balance", 0.0),
+                carryoverBalance = w.optDouble("carryover_balance", 0.0),
+                cycleBalance = w.optDouble("cycle_balance", 0.0),
                 cardCycleSpend = w.optDouble("credit_card_cycle_spend", 0.0),
                 cycleOrtak = s.optDouble("cycle_ortak_total", 0.0),
                 cycleSahsi = s.optDouble("cycle_sahsi_total", 0.0),
+                cycleIncome = s.optDouble("cycle_income", 0.0),
+                cycleDeductions = s.optDouble("cycle_deductions", 0.0),
+                cycleTotal = s.optDouble("cycle_total", 0.0),
                 tasOcagiCycle = s.optDouble("tas_ocagi_cycle_total", 0.0),
                 tasOcagiDone = s.optBoolean("tas_ocagi_done_this_cycle", false),
                 tasOcagiAllTotal = s.optDouble("tas_ocagi_all_total", 0.0),
@@ -736,6 +765,7 @@ object DefterdarApi {
                 },
                 hiddenCategories = hiddenCats,
                 settlements = settlementsList,
+                settlementNet = s.optJSONObject("settlement")?.optDouble("net_balance", 0.0) ?: 0.0,
                 user1Name = u1Name,
                 user2Name = u2Name,
                 user2Enabled = u2Enabled,

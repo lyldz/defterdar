@@ -1,6 +1,7 @@
 package com.example.defterdar.ui
 
 import com.example.defterdar.data.BankDeductionItem
+import com.example.defterdar.data.CycleOption
 import com.example.defterdar.data.ExpenseItem
 import com.example.defterdar.data.IncomeItem
 
@@ -27,6 +28,17 @@ internal fun isDateInCycle(date: String, cycleStart: String, cycleEnd: String): 
     return d.length == 10 && d >= s && d <= e
 }
 
+internal fun selectedCycleOrAutomatic(start: String?, cycles: List<CycleOption>): String? =
+    start?.takeUnless { selected -> cycles.any { it.start == selected && it.isCurrent } }
+
+internal fun shouldRefreshCycle(today: String, selected: String?, cycleStart: String, cycleEnd: String): Boolean =
+    selected == null && cycleStart.isNotBlank() && cycleEnd.isNotBlank() &&
+        !isDateInCycle(today, cycleStart, cycleEnd)
+
+internal fun recentCycleExpenses(items: List<ExpenseItem>, cycleStart: String, cycleEnd: String): List<ExpenseItem> =
+    if (cycleStart.isBlank() || cycleEnd.isBlank()) emptyList()
+    else items.filter { isDateInCycle(it.date, cycleStart, cycleEnd) }.take(5)
+
 /**
  * Seçili filtreye göre filtrelenmiş harcamaların (dönem tarihleri verildiyse yalnız o dönemdeki)
  * toplamını ve adetini hesaplar. Mevcut Double toplama mantığını kullanır.
@@ -47,7 +59,12 @@ fun computeExpenseFilterSummary(
         else -> "Tümü"
     }
     val scoped = cycleStart.isNotBlank() && cycleEnd.isNotBlank()
-    val inRange = if (scoped) items.filter { isDateInCycle(it.date, cycleStart, cycleEnd) } else items
+    val inRange = items.filter { item ->
+        val matchScope = scopeFilter.isEmpty() || item.expenseScope == scopeFilter
+        val matchPhoto = !onlyWithPhoto || item.receiptPhotoFilename.isNotBlank()
+        val matchCycle = !scoped || isDateInCycle(item.date, cycleStart, cycleEnd)
+        matchScope && matchPhoto && matchCycle
+    }
     return ExpenseFilterSummary(
         label = label,
         total = inRange.sumOf { it.totalPrice },

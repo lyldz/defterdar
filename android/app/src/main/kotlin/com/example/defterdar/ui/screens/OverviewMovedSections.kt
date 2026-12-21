@@ -107,6 +107,11 @@ fun AnalysisSection(
                                 color = DefterdarColors.IncomeDark
                             )
                         }
+                        Text(
+                            text = "Şahsi: ${formatMoney(prev.cycleSahsi, privacyMode, cur)}",
+                            style = DefterdarType.AmountCaption,
+                            color = DefterdarColors.InkSecondary
+                        )
                     }
                 }
             }

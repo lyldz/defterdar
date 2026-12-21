@@ -1,7 +1,9 @@
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -9,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
-from rules import CATEGORY_GROUPS, DEFAULT_EXPENSE_CATEGORIES
+from rules import CATEGORY_GROUPS, DEFAULT_EXPENSE_CATEGORIES, normalize_ledger_dates
 from settings_schema import sanitize_settings
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -24,16 +26,24 @@ for _d in (DATA_FILE.parent, BACKUPS_DIR, CLOSINGS_DIR, UPLOADS_DIR):
 _FILE_LOCK = threading.RLock()
 
 
-class LedgerCorruptionError(Exception):
-    """Raised when the primary ledger or a backup cannot be safely loaded."""
+class LedgerCorruptError(RuntimeError):
+    """Raised when the primary ledger cannot be decoded or has an invalid shape."""
 
 
-class InvalidLedgerBackupError(Exception):
+class LedgerBackupError(RuntimeError):
+    """Raised when a required backup cannot be written."""
+
+
+class InvalidLedgerBackupError(ValueError):
     """Raised when a requested recovery backup is missing or invalid."""
 
 
-class LedgerBackupError(Exception):
-    """Raised when a required ledger backup cannot be written."""
+class InvalidRecoveryPinError(ValueError):
+    """Raised when the owner PIN does not match the selected recovery backup."""
+
+
+class LedgerRestoreError(RuntimeError):
+    """Raised when restoring a valid backup cannot safely complete."""
 
 
 @contextmanager
@@ -43,8 +53,57 @@ def ledger_lock() -> Iterator[None]:
         yield
 
 
+_PIN_SCRYPT_N = 2**14
+_PIN_SCRYPT_R = 8
+_PIN_SCRYPT_P = 1
+_PIN_SALT_BYTES = 16
+_PIN_HASH_BYTES = 32
+
+
 def hash_pin(pin: str) -> str:
-    return hashlib.sha256(f"defterdar_v2_{pin.strip()}".encode("utf-8")).hexdigest()
+    salt = secrets.token_bytes(_PIN_SALT_BYTES)
+    digest = hashlib.scrypt(
+        pin.strip().encode("utf-8"),
+        salt=salt,
+        n=_PIN_SCRYPT_N,
+        r=_PIN_SCRYPT_R,
+        p=_PIN_SCRYPT_P,
+        dklen=_PIN_HASH_BYTES,
+    )
+    return f"scrypt$1${salt.hex()}${digest.hex()}"
+
+
+def verify_pin(pin: str, stored_hash: str) -> bool:
+    if not isinstance(stored_hash, str):
+        return False
+
+    parts = stored_hash.split("$")
+    if len(parts) == 4 and parts[:2] == ["scrypt", "1"]:
+        try:
+            salt = bytes.fromhex(parts[2])
+            expected = bytes.fromhex(parts[3])
+        except ValueError:
+            return False
+        if len(salt) != _PIN_SALT_BYTES or len(expected) != _PIN_HASH_BYTES:
+            return False
+        actual = hashlib.scrypt(
+            pin.strip().encode("utf-8"),
+            salt=salt,
+            n=_PIN_SCRYPT_N,
+            r=_PIN_SCRYPT_R,
+            p=_PIN_SCRYPT_P,
+            dklen=_PIN_HASH_BYTES,
+        )
+        return hmac.compare_digest(actual, expected)
+
+    if re.fullmatch(r"[0-9a-f]{64}", stored_hash):
+        legacy = hashlib.sha256(f"defterdar_v2_{pin.strip()}".encode("utf-8")).hexdigest()
+        return hmac.compare_digest(legacy, stored_hash)
+    return False
+
+
+def is_legacy_pin_hash(stored_hash: str) -> bool:
+    return isinstance(stored_hash, str) and re.fullmatch(r"[0-9a-f]{64}", stored_hash) is not None
 
 
 def ensure_defaults(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -121,59 +180,44 @@ def ensure_defaults(data: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
-def _validate_ledger(data: Any) -> Dict[str, Any]:
+def _validate_ledger_shape(data: Any, *, require_owner: bool = False) -> Dict[str, Any]:
     if not isinstance(data, dict):
-        raise ValueError("Defter kök verisi bir JSON nesnesi olmalıdır.")
+        raise ValueError("Defter verisi JSON nesnesi olmalıdır.")
 
-    list_fields = (
+    settings = data.get("settings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Defter ayarları geçersiz.")
+    users = settings.get("users", [])
+    if not isinstance(users, list) or any(
+        not isinstance(user, dict)
+        or not all(isinstance(user.get(key), str) and user[key] for key in ("id", "name", "pin_hash"))
+        for user in users
+    ):
+        raise ValueError("Defter kullanıcı listesi geçersiz.")
+    if require_owner and not any(
+        user.get("id") == "user_1"
+        for user in users
+    ):
+        raise ValueError("Yedekte PIN bilgisi olan birinci kullanıcı bulunamadı.")
+
+    for key in (
         "incomes", "bank_deductions", "receipts", "expenses", "credit_cards",
         "hand_debts", "archived_debt_payments", "aidat_ledger", "settlements",
         "custom_entries", "recurring",
-    )
-    for field in list_fields:
-        if field in data and (
-            not isinstance(data[field], list)
-            or any(not isinstance(item, dict) for item in data[field])
+    ):
+        if key in data and (
+            not isinstance(data[key], list)
+            or any(not isinstance(item, dict) for item in data[key])
         ):
-            raise ValueError(f"{field} alanı kayıt listesi olmalıdır.")
-
-    if "settings" in data and not isinstance(data["settings"], dict):
-        raise ValueError("settings alanı bir nesne olmalıdır.")
-    if "budgets" in data and not isinstance(data["budgets"], dict):
-        raise ValueError("budgets alanı bir nesne olmalıdır.")
-    if "categories" in data:
-        categories = data["categories"]
-        if not isinstance(categories, dict):
-            raise ValueError("categories alanı bir nesne olmalıdır.")
-        for field in ("expenses", "incomes", "bank_deductions", "hidden_categories"):
-            if field in categories and (
-                not isinstance(categories[field], list)
-                or any(not isinstance(item, str) for item in categories[field])
-            ):
-                raise ValueError(f"categories.{field} alanı metin listesi olmalıdır.")
-    settings = data.get("settings", {})
-    if "users" in settings:
-        users = settings["users"]
-        if not isinstance(users, list) or any(
-            not isinstance(user, dict)
-            or not all(isinstance(user.get(field), str) for field in ("id", "name", "role", "pin_hash"))
-            or not re.fullmatch(r"[0-9a-f]{64}", user.get("pin_hash", ""))
-            for user in users
-        ):
-            raise ValueError("settings.users alanı geçerli kullanıcı kayıtları içermelidir.")
+            raise ValueError(f"Defter alanı geçersiz: {key}.")
+    for key in ("categories", "budgets"):
+        if key in data and not isinstance(data[key], dict):
+            raise ValueError(f"Defter alanı geçersiz: {key}.")
+    categories = data.get("categories", {})
+    for key in ("expenses", "incomes", "bank_deductions", "hidden_categories"):
+        if key in categories and not isinstance(categories[key], list):
+            raise ValueError(f"Defter kategori alanı geçersiz: {key}.")
     return data
-
-
-def _read_ledger_file(path: Path) -> Dict[str, Any]:
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
-        raise LedgerCorruptionError("Defter dosyası geçerli JSON içermiyor.") from exc
-    try:
-        return _validate_ledger(data)
-    except ValueError as exc:
-        raise LedgerCorruptionError(f"Defter dosyasının yapısı geçersiz: {exc}") from exc
 
 
 def load_ledger() -> Dict[str, Any]:
@@ -182,70 +226,16 @@ def load_ledger() -> Dict[str, Any]:
             default_data = ensure_defaults({})
             _atomic_write_json(DATA_FILE, default_data)
             return default_data
-        return ensure_defaults(_read_ledger_file(DATA_FILE))
-
-
-def load_backup(backup_name: str) -> Dict[str, Any]:
-    if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
-        raise InvalidLedgerBackupError("Geçersiz yedek dosyası adı.")
-    backup_path = next(
-        (path for path in BACKUPS_DIR.glob("defterdar_*.json") if path.name == backup_name),
-        None,
-    )
-    if backup_path is None or backup_path.resolve().parent != BACKUPS_DIR.resolve():
-        raise InvalidLedgerBackupError("Seçilen yedek dosyası bulunamadı.")
-    try:
-        return ensure_defaults(_read_ledger_file(backup_path))
-    except FileNotFoundError as exc:
-        raise InvalidLedgerBackupError("Seçilen yedek dosyası bulunamadı.") from exc
-    except LedgerCorruptionError as exc:
-        raise InvalidLedgerBackupError("Seçilen yedek geçersiz veya bozuk.") from exc
-    except OSError as exc:
-        raise LedgerBackupError("Seçilen yedek okunamadı.") from exc
-
-
-def list_valid_backups() -> list[str]:
-    if not BACKUPS_DIR.exists():
-        return []
-    valid_backups = []
-    for backup_path in sorted(BACKUPS_DIR.glob("defterdar_*.json"), reverse=True):
-        if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_path.name):
-            continue
         try:
-            _read_ledger_file(backup_path)
-        except LedgerCorruptionError:
-            continue
-        valid_backups.append(backup_path.name)
-    return valid_backups
-
-
-def get_ledger_recovery_status() -> Dict[str, Any]:
-    backups = list_valid_backups()
-    if not DATA_FILE.exists():
-        return {"status": "missing", "backups": backups}
-    try:
-        _read_ledger_file(DATA_FILE)
-    except LedgerCorruptionError:
-        return {
-            "status": "corrupt",
-            "message": "Defter dosyası bozuk veya şema doğrulamasından geçemedi.",
-            "backups": backups,
-        }
-    return {"status": "healthy", "backups": backups}
-
-
-def restore_backup(backup_name: str) -> str | None:
-    with _FILE_LOCK:
-        restored_data = load_backup(backup_name)
-        archived_name = None
-        if DATA_FILE.exists():
-            archived_name = f"defterdar_corrupt_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.json"
-            try:
-                (BACKUPS_DIR / archived_name).write_bytes(DATA_FILE.read_bytes())
-            except Exception as exc:
-                raise LedgerBackupError("Bozuk defter dosyası arşivlenemedi; geri yükleme yapılmadı.") from exc
-        _atomic_write_json(DATA_FILE, restored_data)
-        return archived_name
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            ledger = ensure_defaults(_validate_ledger_shape(data))
+            normalize_ledger_dates(ledger)
+            return ledger
+        except (ValueError, RecursionError) as exc:
+            raise LedgerCorruptError(
+                "Defter dosyası bozuk veya beklenen veri yapısında değil."
+            ) from exc
 
 
 def _atomic_write_json(target_path: Path, payload: Dict[str, Any]) -> None:
@@ -263,36 +253,134 @@ def _atomic_write_json(target_path: Path, payload: Dict[str, Any]) -> None:
         raise
 
 
+def _atomic_write_bytes(target_path: Path, payload: bytes) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=str(target_path.parent), prefix=".tmp_", suffix=".json")
+    try:
+        with os.fdopen(fd, "wb") as tmp_file:
+            tmp_file.write(payload)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
+
+def _read_backup(backup_name: str, *, require_owner: bool = True) -> Dict[str, Any]:
+    """Yedeği oku ve doğrula; geri yüklenemeyecek her yedek InvalidLedgerBackupError verir."""
+    if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
+        raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
+    backup_file = BACKUPS_DIR / backup_name
+    if backup_file.is_symlink():
+        raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
+    try:
+        with open(backup_file, "r", encoding="utf-8") as backup:
+            snapshot = _validate_ledger_shape(json.load(backup), require_owner=require_owner)
+        normalize_ledger_dates(snapshot)
+        return snapshot
+    except FileNotFoundError as exc:
+        raise InvalidLedgerBackupError("Seçilen yedek bulunamadı.") from exc
+    except (ValueError, RecursionError) as exc:
+        raise InvalidLedgerBackupError("Seçilen yedek geçersiz veya bozuk.") from exc
+
+
+def _corrupt_copy_path() -> Path:
+    return BACKUPS_DIR / f"defterdar_corrupt_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.json"
+
+
+def _ensure_daily_backup() -> None:
+    """Günün ilk yedeğini yaz; bugünkü yedek bozuksa onu kenara alıp yenisini yaz."""
+    backup_file = BACKUPS_DIR / f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
+    if backup_file.exists():
+        try:
+            _read_backup(backup_file.name, require_owner=False)
+            return
+        except InvalidLedgerBackupError:
+            os.replace(backup_file, _corrupt_copy_path())
+    _atomic_write_bytes(backup_file, DATA_FILE.read_bytes())
+
+
 def save_ledger(data: Dict[str, Any]) -> None:
     with _FILE_LOCK:
         # Daily automatic backup snapshot before overwriting (if enabled)
         auto_backup = bool(data.get("settings", {}).get("auto_daily_backup", True))
-        if auto_backup:
-            today_tag = datetime.now().strftime("%Y-%m-%d")
-            backup_file = BACKUPS_DIR / f"defterdar_{today_tag}.json"
-            if DATA_FILE.exists() and not backup_file.exists():
-                try:
-                    backup_file.parent.mkdir(parents=True, exist_ok=True)
-                    backup_file.write_bytes(DATA_FILE.read_bytes())
-                except Exception as exc:
-                    raise LedgerBackupError(
-                        "Günlük yedek yazılamadı; defter kaydedilmedi."
-                    ) from exc
-            elif DATA_FILE.exists():
-                try:
-                    _read_ledger_file(backup_file)
-                except (LedgerCorruptionError, OSError) as exc:
-                    raise LedgerBackupError(
-                        "Günlük yedek geçersiz; defter kaydedilmedi."
-                    ) from exc
+        if auto_backup and DATA_FILE.exists():
+            try:
+                _ensure_daily_backup()
+            except OSError as exc:
+                raise LedgerBackupError(
+                    "Günlük defter yedeği oluşturulamadı; mevcut defter değiştirilmedi."
+                ) from exc
         _atomic_write_json(DATA_FILE, data)
 
 
-def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any]) -> None:
+def list_ledger_backups() -> list[str]:
+    """Yalnız geri yüklenebilir yedekler, yeniden eskiye."""
+    names = []
+    with _FILE_LOCK:
+        for path in sorted(BACKUPS_DIR.glob("defterdar_*.json"), reverse=True):
+            try:
+                _read_backup(path.name)
+            except (InvalidLedgerBackupError, OSError):
+                continue
+            names.append(path.name)
+    return names
+
+
+def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
+    with _FILE_LOCK:
+        try:
+            load_ledger()
+        except LedgerCorruptError:
+            pass
+        else:
+            raise LedgerRestoreError("Defter geçerli; yedekten geri yükleme yapılmadı.")
+
+        try:
+            snapshot = _read_backup(backup_name)
+        except OSError as exc:
+            raise LedgerRestoreError("Seçilen yedek okunamadı.") from exc
+
+        owner = next(user for user in snapshot["settings"]["users"] if user.get("id") == "user_1")
+        if not verify_pin(owner_pin, owner["pin_hash"]):
+            raise InvalidRecoveryPinError("Yedek için hatalı PIN.")
+
+        try:
+            BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(_corrupt_copy_path(), DATA_FILE.read_bytes())
+            restored = ensure_defaults(snapshot)
+            _atomic_write_json(DATA_FILE, restored)
+        except OSError as exc:
+            raise LedgerRestoreError(
+                "Geri yükleme tamamlanamadı; bozuk defter dosyası korundu."
+            ) from exc
+        return restored
+
+
+def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any], reseal: bool = False) -> None:
     with _FILE_LOCK:
         closing_file = CLOSINGS_DIR / f"closing_{cycle_end}.json"
-        if not closing_file.exists():
-            _atomic_write_json(closing_file, snapshot)
+        if closing_file.exists():
+            if not reseal:
+                return
+            with open(closing_file, "r", encoding="utf-8") as f:
+                previous = json.load(f)
+            metadata = {"status", "revision", "revised_at"}
+            previous_data = {k: v for k, v in previous.items() if k not in metadata}
+            updated_data = {k: v for k, v in snapshot.items() if k not in metadata}
+            if previous_data == updated_data:
+                return
+            snapshot = dict(snapshot)
+            snapshot["status"] = "sealed"
+            snapshot["revision"] = int(previous.get("revision", 1)) + 1
+            snapshot["revised_at"] = datetime.now().isoformat()
+        else:
+            snapshot = dict(snapshot)
+            snapshot.setdefault("status", "sealed")
+            snapshot.setdefault("revision", 1)
+        _atomic_write_json(closing_file, snapshot)
 
 
 def load_all_closings() -> list[Dict[str, Any]]:

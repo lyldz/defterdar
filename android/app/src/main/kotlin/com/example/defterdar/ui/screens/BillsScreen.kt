@@ -59,7 +59,7 @@ fun BillsScreen(
     onRefresh: () -> Unit,
     onPayAidat: (String) -> Unit,
     onDeleteAidat: (String) -> Unit,
-    onAddBillClick: () -> Unit,
+    onAddAidatClick: () -> Unit,
     onEditRecord: suspend (String, Map<String, Any>) -> Boolean
 ) {
     val cur = snapshot.settings.currency
@@ -119,7 +119,7 @@ fun BillsScreen(
                 SectionHeader(
                     title = "Bina Aidatı (${formatMoney(snapshot.settings.monthlyAidatAmount, privacyMode, cur)}/Ay)",
                     actionText = "+ Ekle",
-                    onActionClick = onAddBillClick
+                    onActionClick = onAddAidatClick
                 )
             }
 

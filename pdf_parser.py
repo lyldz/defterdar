@@ -1,5 +1,6 @@
 import io
 import re
+import warnings
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +30,62 @@ except ImportError:
     ImageFilter = None
     ImageOps = None
     pytesseract = None
+
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 50
+MAX_IMAGE_PIXELS = 40_000_000
+MAX_OCR_OUTPUT_PIXELS = 20_000_000
+
+
+class UploadValidationError(ValueError):
+    pass
+
+
+class UploadLimitExceededError(UploadValidationError):
+    pass
+
+
+def validate_uploaded_content(extension: str, content: bytes) -> None:
+    if extension == ".pdf":
+        if b"%PDF-" not in content[:1024] or PdfReader is None:
+            raise UploadValidationError("Geçersiz PDF dosyası.")
+        try:
+            page_count = len(PdfReader(io.BytesIO(content)).pages)
+        except Exception as exc:
+            raise UploadValidationError("Geçersiz PDF dosyası.") from exc
+        if page_count > MAX_PDF_PAGES:
+            raise UploadLimitExceededError("PDF sayfa sınırını aşıyor.")
+        return
+
+    # Camera JPEGs carrying multiple MPF images are opened by Pillow as "MPO".
+    expected_formats = {
+        ".jpg": {"JPEG", "MPO"},
+        ".jpeg": {"JPEG", "MPO"},
+        ".png": {"PNG"},
+        ".webp": {"WEBP"},
+        ".bmp": {"BMP"},
+    }
+    expected_format = expected_formats.get(extension)
+    if expected_format is None or Image is None:
+        raise UploadValidationError("Desteklenmeyen dosya türü.")
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format not in expected_format:
+                    raise UploadValidationError("Dosya içeriği uzantısıyla eşleşmiyor.")
+                pixel_count = image.width * image.height * getattr(image, "n_frames", 1)
+                if pixel_count > MAX_IMAGE_PIXELS:
+                    raise UploadLimitExceededError("Görsel piksel sınırını aşıyor.")
+                image.verify()
+    except UploadValidationError:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise UploadLimitExceededError("Görsel piksel sınırını aşıyor.") from exc
+    except Exception as exc:
+        raise UploadValidationError("Geçersiz görsel dosyası.") from exc
 
 
 
@@ -186,6 +243,18 @@ def _auto_crop_receipt_paper(img: Any) -> Any:
     return img
 
 
+def _bounded_resize_scale(width: int, height: int, scale: float) -> float:
+    """Limit the OCR resize scale so the output never exceeds MAX_OCR_OUTPUT_PIXELS.
+
+    Scaling by short edge lets a very elongated image (e.g. 1x1000) grow far
+    beyond the upload pixel limit, so the scale is reduced to fit the budget.
+    """
+    output_pixels = width * height * scale * scale
+    if output_pixels > MAX_OCR_OUTPUT_PIXELS:
+        scale *= (MAX_OCR_OUTPUT_PIXELS / output_pixels) ** 0.5
+    return scale
+
+
 def extract_text_from_image(
     image_bytes: bytes,
     auto_crop: bool = True,
@@ -209,10 +278,12 @@ def extract_text_from_image(
         target_px = max(600, min(1600, int(target_short_edge or 1200)))
         short_edge = min(gray_orig.width, gray_orig.height)
         if short_edge > target_px + 150 or short_edge < target_px - 150:
-            scale = target_px / max(short_edge, 1)
+            scale = _bounded_resize_scale(
+                gray_orig.width, gray_orig.height, target_px / max(short_edge, 1)
+            )
             resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
             gray_orig = gray_orig.resize(
-                (int(gray_orig.width * scale), int(gray_orig.height * scale)),
+                (max(1, int(gray_orig.width * scale)), max(1, int(gray_orig.height * scale))),
                 resample=resample,
             )
 

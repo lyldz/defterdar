@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.ui.components.DefterdarLoadingSkeleton
@@ -75,7 +76,20 @@ import com.example.defterdar.ui.viewmodel.DefterdarViewModel
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdatePhase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal suspend fun repeatCycleCheckWhileStarted(lifecycle: Lifecycle, check: () -> Unit) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (true) {
+            delay(60_000)
+            check()
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,6 +170,14 @@ fun DefterdarApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lifecycleOwner, ui.isUnlocked) {
+        if (ui.isUnlocked) {
+            repeatCycleCheckWhileStarted(lifecycleOwner.lifecycle) {
+                vm.onCycleTick()
+            }
+        }
     }
 
     suspend fun editRecord(path: String, body: Map<String, Any>): Boolean {
@@ -243,6 +265,13 @@ fun DefterdarApp(
                 pendingOutboxCount = ui.pendingOutboxCount,
                 isOfflinePreview = ui.isOfflinePreview,
                 offlineCachedAtMs = ui.offlineCachedAtMs,
+                staleCycleLabel = staleCycleWarning(
+                    todayIso(),
+                    ui.selectedCycleStart,
+                    ui.snapshot.cycleStart,
+                    ui.snapshot.cycleEnd,
+                    ui.snapshot.settings.cycleStartDay
+                )?.let { "Ekrandaki veri ${ui.snapshot.cycleLabel} dönemine ait; bugünün dönemi ${it.label}" },
                 availableUpdate = ui.availableUpdate,
                 updateStatus = ui.updateStatus,
                 onRetry = { vm.refreshLedger() },
@@ -272,7 +301,9 @@ fun DefterdarApp(
                                 onOpenExpensesWithScope = { vm.openExpensesWithScope(it) },
                                 onOpenAnalysis = { vm.selectTransactionsSubTab(2) },
                                 onOpenBills = { vm.selectPaymentsSubTab(0) },
-                                onOpenDebts = { vm.selectPaymentsSubTab(1) }
+                                onOpenDebts = { vm.selectPaymentsSubTab(1) },
+                                dismissedClosingCycleEnd = ui.dismissedClosingCycleEnd,
+                                onDismissClosing = { vm.dismissClosingBanner() }
                             )
 
                             DefterdarTab.TRANSACTIONS -> TransactionsHost(
@@ -385,7 +416,7 @@ fun DefterdarApp(
                                                 }
                                             }
                                         },
-                                        onAddBillClick = { vm.openEntryWithMode(2) },
+                                        onAddAidatClick = { vm.openEntryWithMode(5) },
                                         onEditRecord = { path, body -> editRecord(path, body) }
                                     )
                                 },
@@ -427,8 +458,8 @@ fun DefterdarApp(
                                         },
                                         onAddDebtClick = { vm.openEntryWithMode(4) },
                                         onEditRecord = { path, body -> editRecord(path, body) },
-                                        onAddSettlement = { cycleStart, amount, notes ->
-                                            val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, notes = notes)
+                                        onAddSettlement = { cycleStart, amount, notes, fromUser, toUser ->
+                                            val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, fromUser = fromUser, toUser = toUser, notes = notes)
                                             if (ok) {
                                                 showFeedback("Mahsuplaşma kaydı eklendi.")
                                                 vm.refreshLedger()
