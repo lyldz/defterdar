@@ -96,10 +96,11 @@ class User2PermissionsTests(unittest.TestCase):
             defterdar_app.AidatCreate(month_key=self.today[:7], amount=500.0, status="unpaid"),
             user_id="user_1",
         )["item"]
-        stl = defterdar_app.add_settlement(
-            defterdar_app.SettlementCreate(cycle_start=self.today, amount=100.0),
-            user_id="user_1",
-        )["item"]
+        stl = {"id": "stl_seed0001", "cycle_start": self.today, "amount": 100.0,
+               "from_user": "user_2", "to_user": "user_1", "date": self.today, "notes": ""}
+        seeded = storage.load_ledger()
+        seeded.setdefault("settlements", []).insert(0, stl)
+        storage.save_ledger(seeded)
         cst = defterdar_app.add_custom_entry(
             defterdar_app.CustomEntryCreate(
                 tab_name="Özel", date=self.today, title="Örnek Özel Not", amount=777.0

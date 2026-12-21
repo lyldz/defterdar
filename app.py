@@ -260,6 +260,18 @@ def _require_iso_date(value: Optional[str], field: str = "date") -> str:
     return fixed
 
 
+def _require_valid_paid_by(ledger: Dict[str, Any], value: Optional[str], field: str = "paid_by") -> None:
+    """"Kim ödedi" boş bırakılabilir (varsayılan atanır); doluysa tanımlı kullanıcılardan biri olmalı."""
+    if value is None or not str(value).strip():
+        return
+    valid = {u.get("id") for u in ledger.get("settings", {}).get("users", []) if isinstance(u, dict)}
+    if value not in valid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Geçersiz '{field}': tanımlı kullanıcılardan biri olmalı ({', '.join(sorted(v for v in valid if v))}).",
+        )
+
+
 def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") -> str:
     value = _require_iso_date(value, field)
     dt = datetime.strptime(value, "%Y-%m-%d").date()
@@ -893,6 +905,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
     item.date = _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
+        _require_valid_paid_by(ledger, item.paid_by)
         if user_id != "user_1":
             _validate_user2_new_expense(
                 expense_scope=item.expense_scope,
@@ -964,6 +977,7 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
         raise HTTPException(status_code=422, detail="Miktar sıfırdan büyük olmalı.")
     with ledger_lock():
         ledger = load_ledger()
+        _require_valid_paid_by(ledger, payload.paid_by)
         for e in ledger.get("expenses", []):
             if e.get("id") == item_id:
                 original_date = e.get("date", "")
@@ -1064,6 +1078,9 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
         raise HTTPException(status_code=422, detail="Fişte en az bir kalem olmalı.")
     with ledger_lock():
         ledger = load_ledger()
+        _require_valid_paid_by(ledger, payload.paid_by)
+        for _it in payload.items:
+            _require_valid_paid_by(ledger, _it.paid_by, "item.paid_by")
         if user_id != "user_1":
             if payload.paid_by is not None and payload.paid_by.strip() and payload.paid_by != user_id:
                 raise HTTPException(status_code=403, detail="2. Kullanıcı başka kullanıcı adına fiş ekleyemez.")
@@ -1940,6 +1957,19 @@ def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current
     settle_date = _require_iso_date(payload.date, "date") if payload.date else datetime.now().strftime("%Y-%m-%d")
     with ledger_lock():
         ledger = load_ledger()
+        # Mahsuplaşma, o dönemdeki mevcut borcu (verilen yönde) aşamaz.
+        _, cur = compute_summary(ledger, selected_cycle_start=payload.cycle_start, viewer_user_id=user_id)
+        if cur.get("cycle_start") != payload.cycle_start:
+            raise HTTPException(status_code=422, detail="Geçersiz dönem: mahsuplaşma için dönem bulunamadı.")
+        stl_info = cur.get("settlement", {})
+        net = float(stl_info.get("net_balance", 0.0) or 0.0)
+        # net > 0: 2. kullanıcı → 1. kullanıcıya borçlu; net < 0: tersi
+        owed = max(0.0, net) if payload.from_user == "user_2" else max(0.0, -net)
+        if round(payload.amount, 2) > round(owed, 2) + 0.005:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Mahsuplaşma tutarı mevcut borcu aşamaz (bu yönde kalan borç: {owed:,.2f}).",
+            )
         new_s = {
             "id": f"stl_{uuid.uuid4().hex[:8]}",
             "cycle_start": payload.cycle_start,
