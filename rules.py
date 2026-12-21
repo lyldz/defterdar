@@ -1,5 +1,6 @@
 import re
-from typing import Any, Dict, List, Tuple
+from datetime import date as _date
+from typing import Any, Dict, List, Optional, Tuple
 
 # 10 Color-Coded Main Category Groups (Google Play: Wallet, Bluecoins, Spendee, Money Manager benchmark)
 CATEGORY_GROUPS: List[Dict[str, Any]] = [
@@ -378,3 +379,37 @@ def enforce_bill_and_special_rules(e: Dict[str, Any]) -> Dict[str, Any]:
     e["group_icon"] = grp["icon"]
 
     return e
+
+
+_DATE_PART_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+_DATED_LEDGER_KEYS = ("expenses", "incomes", "bank_deductions", "settlements", "receipts")
+
+
+def normalize_iso_date(value: Any) -> Optional[str]:
+    """Tarihi tek biçime (YYYY-MM-DD) çevirir; geçersizse None.
+
+    "2026-12-5" -> "2026-12-05"; "2026-12-14T10:00:00" / "2026-12-14 10:00" -> "2026-12-14".
+    """
+    if not isinstance(value, str):
+        return None
+    head = re.split(r"[T ]", value.strip(), maxsplit=1)[0]
+    m = _DATE_PART_RE.match(head)
+    if not m:
+        return None
+    try:
+        return _date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+    except ValueError:
+        return None
+
+
+def normalize_ledger_dates(ledger: Dict[str, Any]) -> None:
+    """Eski/gevşek kayıtlardaki tarihleri YYYY-MM-DD'ye düzeltir (yerinde). Geçersizlere dokunmaz."""
+    for key in _DATED_LEDGER_KEYS:
+        for rec in ledger.get(key, []) or []:
+            if not isinstance(rec, dict):
+                continue
+            raw = rec.get("date")
+            if isinstance(raw, str) and raw:
+                fixed = normalize_iso_date(raw)
+                if fixed and fixed != raw:
+                    rec["date"] = fixed

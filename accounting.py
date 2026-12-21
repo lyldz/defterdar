@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from rules import (
+    normalize_ledger_dates,
     CATEGORY_GROUPS,
     enforce_bill_and_special_rules,
     is_bill_expense,
@@ -363,6 +364,7 @@ def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str])
     if not dates:
         return
 
+    normalize_ledger_dates(ledger)
     settings = ledger.get("settings", {})
     users = settings.get("users", [])
     enforce_rules = bool(settings.get("enforce_special_rules", True))
@@ -399,6 +401,7 @@ def seal_missing_closings(ledger: Dict[str, Any], ref_now: Optional[datetime] = 
     settings = ledger.get("settings", {})
     if not bool(settings.get("auto_closing_snapshot", True)):
         return []
+    normalize_ledger_dates(ledger)
     now = ref_now or datetime.now()
     c_day = int(settings.get("cycle_start_day", 15) or 15)
     cur_start, _, _ = get_15_to_14_cycle(now, cycle_start_day=c_day)
@@ -459,6 +462,7 @@ def compute_summary(
     cur_start, cur_end, cur_label = get_15_to_14_cycle(now, cycle_start_day=c_day)
 
     prices = settings.get("gold_prices", {})
+    normalize_ledger_dates(ledger)
     users = settings.get("users", [])
     opening_balance = 0.0 if is_restricted else float(settings.get("opening_balance", 0.0))
     enforce_rules = bool(settings.get("enforce_special_rules", True))
