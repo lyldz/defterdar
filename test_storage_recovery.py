@@ -84,6 +84,46 @@ class StorageRecoveryTests(unittest.TestCase):
         self.assertEqual([p.read_text(encoding="utf-8") for p in aside], ["{yarım"])
         self.assertEqual(storage.load_ledger()["expenses"][0]["id"], "yeni")
 
+    def test_backup_that_cannot_be_completed_is_not_offered(self):
+        self.data_file.write_text("{broken", encoding="utf-8")
+        name = "defterdar_2026-12-15.json"
+        backup = storage.ensure_defaults({})
+        backup["settings"]["deep"] = "DEEP"
+        text = json.dumps(backup).replace('"DEEP"', "[" * 900 + "]" * 900)
+        (self.backups_dir / name).write_text(text, encoding="utf-8")
+
+        with TestClient(defterdar_app.app) as client:
+            listed = client.get("/api/recovery").json()["backups"]
+            restored = client.post(
+                "/api/recovery/restore", json={"backup_name": name, "pin": "0000"}
+            )
+
+        self.assertEqual(listed, [])
+        self.assertEqual(restored.status_code, 400)
+        self.assertEqual(self.data_file.read_text(encoding="utf-8"), "{broken")
+        self.assertEqual(list(self.backups_dir.glob("defterdar_corrupt_*.json")), [])
+
+    def test_ownerless_daily_backup_is_rewritten(self):
+        ledger = storage.load_ledger()
+        today = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
+        (self.backups_dir / today).write_text("{}", encoding="utf-8")
+
+        storage.save_ledger(ledger)
+
+        self.assertEqual(storage.list_ledger_backups(), [today])
+        aside = list(self.backups_dir.glob("defterdar_corrupt_*.json"))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in aside], ["{}"])
+
+    def test_ownerless_ledger_does_not_pile_up_set_aside_backups(self):
+        ledger = storage.ensure_defaults({})
+        ledger["settings"]["users"] = ledger["settings"]["users"][1:]
+        self._write(self.data_file, ledger)
+
+        for _ in range(3):
+            storage.save_ledger(ledger)
+
+        self.assertEqual(list(self.backups_dir.glob("defterdar_corrupt_*.json")), [])
+
     def test_valid_daily_backup_is_not_replaced(self):
         ledger = storage.load_ledger()
         storage.save_ledger(ledger)
