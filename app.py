@@ -1256,6 +1256,7 @@ def add_bank_deduction(item: BankDeductionCreate, user_id: str = Depends(get_cur
         }
         ledger["bank_deductions"].insert(0, new_ded)
         save_ledger(ledger)
+        _reseal_closings(ledger, [new_ded["date"]])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": new_ded, "summary": summary}
 
@@ -1265,8 +1266,9 @@ def delete_bank_deduction(item_id: str, user_id: str = Depends(get_current_user_
     _require_user_1(user_id, "Banka kesintisi silme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
-        _remove_by_id(ledger, "bank_deductions", item_id, "Banka kesintisi bulunamadı.")
+        removed = _remove_by_id(ledger, "bank_deductions", item_id, "Banka kesintisi bulunamadı.")
         save_ledger(ledger)
+        _reseal_closings(ledger, [removed.get("date", "")])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
 
@@ -1276,8 +1278,10 @@ def update_bank_deduction(item_id: str, payload: BankDeductionUpdate, user_id: s
     _require_user_1(user_id, "Banka kesintisi düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with ledger_lock():
         ledger = load_ledger()
+        original_date = next((x.get("date", "") for x in ledger.get("bank_deductions", []) if x.get("id") == item_id), "")
         item = _update_by_id(ledger, "bank_deductions", item_id, payload, "Banka kesintisi bulunamadı.")
         save_ledger(ledger)
+        _reseal_closings(ledger, [original_date, item.get("date", "")])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": item, "summary": summary}
 
@@ -1885,11 +1889,15 @@ def update_aidat(aidat_id: str, payload: AidatUpdate, user_id: str = Depends(get
         ledger = load_ledger()
         a = _update_by_id(ledger, "aidat_ledger", aidat_id, payload, "Aidat kaydı bulunamadı.", ())
         a["amount"] = round(float(a.get("amount", 0)), 2)
+        touched_dates: List[str] = []
         if a.get("expense_id") and payload.amount is not None:  # ödenmiş aidatın harcama kaydı da güncellensin
             for e in ledger.get("expenses", []):
                 if e.get("id") == a["expense_id"]:
                     e["unit_price"] = e["total_price"] = a["amount"]
+                    touched_dates.append(e.get("date", ""))
         save_ledger(ledger)
+        if touched_dates:
+            _reseal_closings(ledger, touched_dates)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": a, "summary": summary}
 
@@ -1900,9 +1908,13 @@ def delete_aidat(aidat_id: str, user_id: str = Depends(get_current_user_id)):
     with ledger_lock():
         ledger = load_ledger()
         target = _remove_by_id(ledger, "aidat_ledger", aidat_id, "Aidat kaydı bulunamadı.")
+        touched_dates: List[str] = []
         if target.get("expense_id"):
+            touched_dates = [e.get("date", "") for e in ledger.get("expenses", []) if e.get("id") == target["expense_id"]]
             ledger["expenses"] = [e for e in ledger.get("expenses", []) if e.get("id") != target["expense_id"]]
         save_ledger(ledger)
+        if touched_dates:
+            _reseal_closings(ledger, touched_dates)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "summary": summary}
 

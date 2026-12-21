@@ -179,6 +179,66 @@ class ClosingResealTests(unittest.TestCase):
         refresh.assert_called_once()
         self.assertIn(cycle_start, refresh.call_args.args[1])
 
+    def test_bank_deduction_add_update_delete_reseal(self):
+        _, initial = self._seed_archive()
+        rev = initial.get("revision", 1)
+        ded = defterdar_app.add_bank_deduction(
+            defterdar_app.BankDeductionCreate(date=self.old_date, title="KMH faizi", amount=80.0),
+            user_id="user_1",
+        )["item"]
+        closing = self._closing()
+        self.assertEqual(closing["cycle_deductions"], 80.0)
+        self.assertEqual(closing["revision"], rev + 1)
+
+        defterdar_app.update_bank_deduction(
+            ded["id"], defterdar_app.BankDeductionUpdate(amount=120.0), user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_deductions"], 120.0)
+        self.assertEqual(closing["revision"], rev + 2)
+
+        defterdar_app.delete_bank_deduction(ded["id"], user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_deductions"], 0.0)
+        self.assertEqual(closing["revision"], rev + 3)
+
+    def test_expense_update_moving_into_closed_cycle_reseals(self):
+        _, initial = self._seed_archive()
+        today = datetime.now().date().isoformat()
+        moved = self._add(date=today, unit_price=70.0)
+        self.assertEqual(self._closing()["cycle_total"], 100.0)
+        defterdar_app.update_expense(
+            moved["id"], defterdar_app.ExpenseItemUpdate(date=self.old_date), user_id="user_1")
+        self.assertEqual(self._closing()["cycle_total"], 170.0)
+
+    def test_aidat_update_and_delete_reseal(self):
+        _, initial = self._seed_archive()
+        rev = initial.get("revision", 1)
+        aidat = defterdar_app.add_aidat_month(
+            defterdar_app.AidatCreate(month_key="2026-01", amount=500.0, status="paid", paid_date=self.old_date),
+            user_id="user_1",
+        )["item"]
+        self.assertEqual(self._closing()["cycle_total"], 600.0)
+        defterdar_app.update_aidat(aidat["id"], defterdar_app.AidatUpdate(amount=700.0), user_id="user_1")
+        self.assertEqual(self._closing()["cycle_total"], 800.0)
+        defterdar_app.delete_aidat(aidat["id"], user_id="user_1")
+        closing = self._closing()
+        self.assertEqual(closing["cycle_total"], 100.0)
+        self.assertEqual(closing["revision"], rev + 3)
+
+    def test_archive_matches_live_previous_cycle_summary(self):
+        """Geç girilen kayıttan sonra arşiv toplamı canlı 'önceki dönem özeti' ile aynı çıkar."""
+        self._seed_archive()
+        self._add(unit_price=42.0)
+        defterdar_app.add_income(
+            defterdar_app.IncomeCreate(date=self.old_date, title="Prim", amount=200.0), user_id="user_1")
+        summary = defterdar_app.get_ledger(user_id="user_1")["summary"]
+        closing = next(c for c in summary["closings_archive"] if c["cycle_end"] == self.prev_end)
+        live = accounting.compute_summary(
+            storage.load_ledger(), selected_cycle_start=closing["cycle_start"], viewer_user_id="user_1")[1]
+        self.assertEqual(closing["cycle_total"], live["cycle_total"])
+        self.assertEqual(closing["cycle_income"], live["cycle_income"])
+        self.assertEqual(closing["cycle_ortak_total"], live["cycle_ortak_total"])
+
     def test_current_cycle_expense_does_not_reseal(self):
         _, initial = self._seed_archive()
         self._add(date=datetime.now().date().isoformat())
