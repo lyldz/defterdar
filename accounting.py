@@ -111,11 +111,26 @@ def list_available_cycles(
     return sorted(cycles_map.values(), key=lambda x: x["start"], reverse=True)
 
 
-def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str, Any]) -> float:
+def get_asset_rate(asset_type: str, prices: Dict[str, Any]) -> Optional[float]:
+    """TL/birim kur. TRY için 1.0; altın/döviz için girilmemiş (yok, boş, 0 veya geçersiz) ise None.
+
+    Kur yokken 1 TL/birim varsayılmaz; çağıran taraf uyarı verir veya işlemi reddeder.
+    """
     if asset_type == "TRY":
-        return round(amount, 2)
-    rate = float(prices.get(asset_type, 1.0))
-    return round(amount * rate, 2)
+        return 1.0
+    try:
+        rate = float((prices or {}).get(asset_type))
+    except (TypeError, ValueError):
+        return None
+    return rate if rate > 0 else None
+
+
+def compute_gold_or_fx_tl_value(asset_type: str, amount: float, prices: Dict[str, Any]) -> Optional[float]:
+    """Borcun TL karşılığı; kur girilmemişse None (toplama katılmaz, uyarı çıkar)."""
+    rate = get_asset_rate(asset_type, prices)
+    if rate is None:
+        return None
+    return round(amount * rate, 2) if asset_type != "TRY" else round(amount, 2)
 
 
 def compute_hand_debt_paid_tl(hd: Dict[str, Any]) -> float:
@@ -697,16 +712,32 @@ def compute_summary(
             if e.get("card_id") == c.get("id") and cycle_start <= e.get("date", "") <= cycle_end
         ), 2)
 
+    fx_rate_warnings: List[Dict[str, Any]] = []
     for hd in visible_hand_debts:
         rem = float(hd.get("remaining_amount", 0))
         asset = hd.get("asset_type", "TRY")
         tl_val = compute_gold_or_fx_tl_value(asset, rem, prices)
-        hd["remaining_tl_value"] = tl_val
-        hd["unit_rate_tl"] = float(prices.get(asset, 1.0)) if asset != "TRY" else 1.0
-        hand_debt_total_tl += tl_val
         hand_debt_paid_tl += compute_hand_debt_paid_tl(hd)
+        if tl_val is None:
+            # Kur girilmedi: yanlış TL (1 TL/birim) yazma; toplama katma ve uyarı ver.
+            hd["rate_missing"] = True
+            hd["remaining_tl_value"] = 0.0
+            hd["unit_rate_tl"] = 0.0
+            if rem > 0:
+                fx_rate_warnings.append({
+                    "id": hd.get("id", ""),
+                    "creditor": hd.get("creditor", ""),
+                    "asset_type": asset,
+                    "remaining_amount": round(rem, 4),
+                })
+        else:
+            hd["rate_missing"] = False
+            hd["remaining_tl_value"] = tl_val
+            hd["unit_rate_tl"] = float(get_asset_rate(asset, prices))
+            hand_debt_total_tl += tl_val
         if hd.get("subtab") == "Altın Borcu" or asset in ["gram_24", "gram_22", "ceyrek", "yarim", "tam", "cumhuriyet"]:
-            gold_debt_total_tl += tl_val
+            if tl_val is not None:
+                gold_debt_total_tl += tl_val
             gold_breakdown[asset] = round(gold_breakdown.get(asset, 0.0) + rem, 2)
 
     hand_debt_total_tl = round(hand_debt_total_tl, 2)
@@ -837,6 +868,8 @@ def compute_summary(
         "monthly_deductions": monthly_deductions,
         "total_cc_debt": total_cc_debt,
         "hand_debt_total_tl": hand_debt_total_tl,
+        "fx_rate_missing": bool(fx_rate_warnings),
+        "fx_rate_warnings": fx_rate_warnings,
         "gold_debt_total_tl": gold_debt_total_tl,
         "gold_breakdown": gold_breakdown,
         "total_all_debts_tl": round(total_cc_debt + hand_debt_total_tl + aidat_unpaid_total, 2),

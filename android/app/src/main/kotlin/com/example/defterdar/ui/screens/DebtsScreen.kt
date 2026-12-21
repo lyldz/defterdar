@@ -177,11 +177,19 @@ fun DebtsScreen(
                                     Text(h.notes, style = DefterdarType.Caption, color = DefterdarColors.InkMuted)
                                 }
                             }
-                            Text(
-                                text = formatMoney(h.remainingTlValue, privacyMode, cur),
-                                style = DefterdarType.AmountBody,
-                                color = if (h.remainingTlValue > 0.0) DefterdarColors.Danger else DefterdarColors.Income
-                            )
+                            if (h.rateMissing) {
+                                Text(
+                                    text = "Kur girilmedi",
+                                    style = DefterdarType.AmountBody,
+                                    color = DefterdarColors.Danger
+                                )
+                            } else {
+                                Text(
+                                    text = formatMoney(h.remainingTlValue, privacyMode, cur),
+                                    style = DefterdarType.AmountBody,
+                                    color = if (h.remainingTlValue > 0.0) DefterdarColors.Danger else DefterdarColors.Income
+                                )
+                            }
                         }
 
                         Box(
@@ -533,7 +541,12 @@ fun DebtsScreen(
                                 onPayHandDebt(target.id, amt, dateStr.trim())
                             }
                             saving = false
-                            if (ok) payTarget = null else err = "Ödeme kaydedilemedi."
+                            if (ok) payTarget = null else {
+                                val rateMissing = !target.isCreditCard &&
+                                    snapshot.handDebts.any { it.id == target.id && it.rateMissing }
+                                err = if (rateMissing) "Bu varlık için kur girilmemiş. Önce Kurlar bölümünden kuru girin."
+                                else "Ödeme kaydedilemedi."
+                            }
                         }
                     },
                     enabled = !saving,
