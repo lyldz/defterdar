@@ -232,7 +232,7 @@ def load_ledger() -> Dict[str, Any]:
             ledger = ensure_defaults(_validate_ledger_shape(data))
             normalize_ledger_dates(ledger)
             return ledger
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise LedgerCorruptError(
                 "Defter dosyası bozuk veya beklenen veri yapısında değil."
             ) from exc
@@ -268,41 +268,68 @@ def _atomic_write_bytes(target_path: Path, payload: bytes) -> None:
         raise
 
 
+def _read_backup(backup_name: str, *, require_owner: bool = True) -> Dict[str, Any]:
+    """Yedeği oku ve doğrula; geri yüklenemeyecek her yedek InvalidLedgerBackupError verir."""
+    if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
+        raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
+    backup_file = BACKUPS_DIR / backup_name
+    if backup_file.is_symlink():
+        raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
+    try:
+        with open(backup_file, "r", encoding="utf-8") as backup:
+            snapshot = _validate_ledger_shape(json.load(backup), require_owner=require_owner)
+        normalize_ledger_dates(snapshot)
+        return snapshot
+    except FileNotFoundError as exc:
+        raise InvalidLedgerBackupError("Seçilen yedek bulunamadı.") from exc
+    except (ValueError, RecursionError) as exc:
+        raise InvalidLedgerBackupError("Seçilen yedek geçersiz veya bozuk.") from exc
+
+
+def _corrupt_copy_path() -> Path:
+    return BACKUPS_DIR / f"defterdar_corrupt_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.json"
+
+
+def _ensure_daily_backup() -> None:
+    """Günün ilk yedeğini yaz; bugünkü yedek bozuksa onu kenara alıp yenisini yaz."""
+    backup_file = BACKUPS_DIR / f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
+    if backup_file.exists():
+        try:
+            _read_backup(backup_file.name, require_owner=False)
+            return
+        except InvalidLedgerBackupError:
+            os.replace(backup_file, _corrupt_copy_path())
+    _atomic_write_bytes(backup_file, DATA_FILE.read_bytes())
+
+
 def save_ledger(data: Dict[str, Any]) -> None:
     with _FILE_LOCK:
         # Daily automatic backup snapshot before overwriting (if enabled)
         auto_backup = bool(data.get("settings", {}).get("auto_daily_backup", True))
-        if auto_backup:
-            today_tag = datetime.now().strftime("%Y-%m-%d")
-            backup_file = BACKUPS_DIR / f"defterdar_{today_tag}.json"
-            if DATA_FILE.exists() and not backup_file.exists():
-                try:
-                    _atomic_write_bytes(backup_file, DATA_FILE.read_bytes())
-                except OSError as exc:
-                    raise LedgerBackupError(
-                        "Günlük defter yedeği oluşturulamadı; mevcut defter değiştirilmedi."
-                    ) from exc
+        if auto_backup and DATA_FILE.exists():
+            try:
+                _ensure_daily_backup()
+            except OSError as exc:
+                raise LedgerBackupError(
+                    "Günlük defter yedeği oluşturulamadı; mevcut defter değiştirilmedi."
+                ) from exc
         _atomic_write_json(DATA_FILE, data)
 
 
 def list_ledger_backups() -> list[str]:
+    """Yalnız geri yüklenebilir yedekler, yeniden eskiye."""
+    names = []
     with _FILE_LOCK:
-        if not BACKUPS_DIR.exists():
-            return []
-        return sorted(
-            (
-                path.name
-                for path in BACKUPS_DIR.glob("defterdar_*.json")
-                if re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", path.name)
-            ),
-            reverse=True,
-        )
+        for path in sorted(BACKUPS_DIR.glob("defterdar_*.json"), reverse=True):
+            try:
+                _read_backup(path.name)
+            except (InvalidLedgerBackupError, OSError):
+                continue
+            names.append(path.name)
+    return names
 
 
 def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
-    if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
-        raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
-
     with _FILE_LOCK:
         try:
             load_ledger()
@@ -311,14 +338,8 @@ def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
         else:
             raise LedgerRestoreError("Defter geçerli; yedekten geri yükleme yapılmadı.")
 
-        backup_file = BACKUPS_DIR / backup_name
         try:
-            with open(backup_file, "r", encoding="utf-8") as backup:
-                snapshot = _validate_ledger_shape(json.load(backup), require_owner=True)
-        except FileNotFoundError as exc:
-            raise InvalidLedgerBackupError("Seçilen yedek bulunamadı.") from exc
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
-            raise InvalidLedgerBackupError("Seçilen yedek geçersiz veya bozuk.") from exc
+            snapshot = _read_backup(backup_name)
         except OSError as exc:
             raise LedgerRestoreError("Seçilen yedek okunamadı.") from exc
 
@@ -328,10 +349,7 @@ def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
 
         try:
             BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-            damaged_copy = BACKUPS_DIR / (
-                f"defterdar_corrupt_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.json"
-            )
-            _atomic_write_bytes(damaged_copy, DATA_FILE.read_bytes())
+            _atomic_write_bytes(_corrupt_copy_path(), DATA_FILE.read_bytes())
             restored = ensure_defaults(snapshot)
             _atomic_write_json(DATA_FILE, restored)
         except OSError as exc:
