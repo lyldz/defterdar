@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
-from rules import CATEGORY_GROUPS, DEFAULT_EXPENSE_CATEGORIES
+from rules import CATEGORY_GROUPS, DEFAULT_EXPENSE_CATEGORIES, normalize_ledger_dates
 from settings_schema import sanitize_settings
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -229,7 +229,9 @@ def load_ledger() -> Dict[str, Any]:
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return ensure_defaults(_validate_ledger_shape(data))
+            ledger = ensure_defaults(_validate_ledger_shape(data))
+            normalize_ledger_dates(ledger)
+            return ledger
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
             raise LedgerCorruptError(
                 "Defter dosyası bozuk veya beklenen veri yapısında değil."

@@ -39,7 +39,7 @@ from pdf_parser import (
     parse_receipt_or_statement_text,
     validate_uploaded_content,
 )
-from rules import enforce_bill_and_special_rules, normalize_merchant_tag
+from rules import enforce_bill_and_special_rules, normalize_iso_date, normalize_merchant_tag
 from settings_schema import (
     CONFIG_KEYS,
     export_settings_json,
@@ -248,22 +248,27 @@ def _validate_user2_new_expense(
             raise HTTPException(status_code=403, detail="Başka kullanıcının fişine kalem eklenemez.")
 
 
-def _require_iso_date(value: Optional[str], field: str = "date") -> None:
-    try:
-        datetime.strptime(value or "", "%Y-%m-%d")
-    except ValueError:
+def _require_iso_date(value: Optional[str], field: str = "date") -> str:
+    """Tarihi doğrular ve tek biçime (YYYY-AA-GG) çevirip döndürür.
+
+    "2026-12-5" -> "2026-12-05"; "2026-12-14T10:00:00" -> "2026-12-14". Diğer biçimler 422.
+    """
+    fixed = normalize_iso_date(value)
+    if fixed is None:
         raise HTTPException(status_code=422, detail=f"Geçersiz tarih ({field}): YYYY-AA-GG olmalı.")
+    return fixed
 
 
-def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") -> None:
-    _require_iso_date(value, field)
-    dt = datetime.strptime(value or "", "%Y-%m-%d").date()
+def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") -> str:
+    value = _require_iso_date(value, field)
+    dt = datetime.strptime(value, "%Y-%m-%d").date()
     today = datetime.now().date()
     if dt > today + timedelta(days=1) or dt.year < 2000:
         raise HTTPException(
             status_code=422,
             detail=f"Geçersiz fiş tarihi ({field}): gelecekteki veya mantıksız yıl ({dt.year}) kaydedilemez.",
         )
+    return value
 
 
 def _reseal_closings(ledger: Dict[str, Any], dates: List[str]) -> None:
@@ -307,7 +312,7 @@ def _update_by_id(ledger: Dict[str, Any], key: str, item_id: str, payload: BaseM
     changes = payload.model_dump(exclude_none=True)
     for f in date_fields:
         if changes.get(f):
-            _require_iso_date(changes[f], f)
+            changes[f] = _require_iso_date(changes[f], f)
     target = next((x for x in ledger.get(key, []) if x.get("id") == item_id), None)
     if target is None:
         raise HTTPException(status_code=404, detail=not_found)
@@ -884,7 +889,7 @@ def get_receipt_image(filename: str, user_id: str = Depends(get_current_user_id)
 
 @app.post("/api/expenses")
 def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user_id)):
-    _require_iso_date(item.date)
+    item.date = _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
         if user_id != "user_1":
@@ -953,7 +958,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
 def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Harcama düzenleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     if payload.date is not None:
-        _require_iso_date(payload.date)
+        payload.date = _require_iso_date(payload.date)
     if payload.quantity is not None and payload.quantity <= 0:
         raise HTTPException(status_code=422, detail="Miktar sıfırdan büyük olmalı.")
     with ledger_lock():
@@ -1053,7 +1058,7 @@ def delete_expense(item_id: str, user_id: str = Depends(get_current_user_id)):
 
 @app.post("/api/receipts/bulk")
 def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_current_user_id)):
-    _require_reasonable_receipt_date(payload.date, "date")
+    payload.date = _require_reasonable_receipt_date(payload.date, "date")
     if not payload.items:
         raise HTTPException(status_code=422, detail="Fişte en az bir kalem olmalı.")
     with ledger_lock():
@@ -1084,7 +1089,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
                 )
             item_date = (it.date or "").strip() or payload.date
             if item_date != payload.date:
-                _require_reasonable_receipt_date(item_date, "item.date")
+                item_date = _require_reasonable_receipt_date(item_date, "item.date")
             clean_item_name = it.item_name.strip()
             if not clean_item_name:
                 raise HTTPException(status_code=422, detail="Fiş kaleminin adı boş olamaz.")
@@ -1149,7 +1154,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
 @app.post("/api/incomes")
 def add_income(item: IncomeCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Gelir ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
-    _require_iso_date(item.date)
+    item.date = _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
         new_inc = {
@@ -1174,7 +1179,7 @@ def add_income(item: IncomeCreate, user_id: str = Depends(get_current_user_id)):
 @app.post("/api/payroll")
 def add_payroll_with_kmh(payload: PayrollWithBankDeductionCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Maaş kaydı yetkisi yalnızca 1. Kullanıcıya aittir.")
-    _require_iso_date(payload.date)
+    payload.date = _require_iso_date(payload.date)
     with ledger_lock():
         ledger = load_ledger()
         new_inc = {
@@ -1240,7 +1245,7 @@ def update_income(item_id: str, payload: IncomeUpdate, user_id: str = Depends(ge
 @app.post("/api/bank-deductions")
 def add_bank_deduction(item: BankDeductionCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Banka kesintisi ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
-    _require_iso_date(item.date)
+    item.date = _require_iso_date(item.date)
     with ledger_lock():
         ledger = load_ledger()
         new_ded = {
@@ -1673,7 +1678,7 @@ def _cycle_start_of(ledger: Dict[str, Any], date_str: str) -> str:
 def add_recurring(item: RecurringCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Tekrarlayan işlem ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     if item.mark_applied_date:
-        _require_iso_date(item.mark_applied_date)
+        item.mark_applied_date = _require_iso_date(item.mark_applied_date)
     with ledger_lock():
         ledger = load_ledger()
         rec = item.model_dump(exclude={"mark_applied_date"})
@@ -1703,7 +1708,7 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
     """Tekrarlayan işlemi bu dönem için gerçek kayda dönüştürür (tutar bu sefere özel değiştirilebilir)."""
     _require_user_1(user_id, "Tekrarlayan işlem uygulama yetkisi yalnızca 1. Kullanıcıya aittir.")
     date_str = payload.date or datetime.now().strftime("%Y-%m-%d")
-    _require_iso_date(date_str)
+    date_str = _require_iso_date(date_str)
     with ledger_lock():
         ledger = load_ledger()
         rec = next((r for r in ledger.get("recurring", []) if r.get("id") == rec_id), None)
@@ -1930,6 +1935,7 @@ def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current
         or payload.from_user == payload.to_user
     ):
         raise HTTPException(status_code=400, detail="Geçersiz mahsuplaşma yönü.")
+    settle_date = _require_iso_date(payload.date, "date") if payload.date else datetime.now().strftime("%Y-%m-%d")
     with ledger_lock():
         ledger = load_ledger()
         new_s = {
@@ -1938,7 +1944,7 @@ def add_settlement(payload: SettlementCreate, user_id: str = Depends(get_current
             "amount": round(payload.amount, 2),
             "from_user": payload.from_user,
             "to_user": payload.to_user,
-            "date": payload.date or datetime.now().strftime("%Y-%m-%d"),
+            "date": settle_date,
             "notes": payload.notes,
             "created_at": datetime.now().isoformat(),
         }
