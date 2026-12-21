@@ -172,6 +172,11 @@ class ClosingResealTests(unittest.TestCase):
     def test_settlement_reseals(self):
         _, initial = self._seed_archive()
         cycle_start = self._closing()["cycle_start"]
+        ledger = storage.load_ledger()
+        for u in ledger["settings"]["users"]:
+            if u["id"] == "user_2":
+                u["enabled"] = True  # 100 ₺ ortak harcamayı 1. kullanıcı ödedi → 2. kullanıcı 50 ₺ borçlu
+        storage.save_ledger(ledger)
         with patch.object(defterdar_app, "refresh_closing_snapshots") as refresh:
             defterdar_app.add_settlement(
                 defterdar_app.SettlementCreate(cycle_start=cycle_start, amount=10.0), user_id="user_1"

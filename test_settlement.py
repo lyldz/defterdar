@@ -355,19 +355,31 @@ class SettlementDirectionTests(unittest.TestCase):
             )
         self.assertEqual(ctx_zero.exception.status_code, 400)
 
-        # user_1 -> user_2 600 öderse (-500 borç + 600 = +100, yön tersine döner)
+        # Borç user_1 → user_2 500. Borçtan büyük mahsuplaşma (600) reddedilir.
+        with self.assertRaises(HTTPException) as ctx_over:
+            defterdar_app.add_settlement(
+                defterdar_app.SettlementCreate(
+                    cycle_start=self.cycle_start, amount=600.0, from_user="user_1", to_user="user_2"),
+                user_id="user_1",
+            )
+        self.assertEqual(ctx_over.exception.status_code, 422)
+        # Ters yönde (user_2 → user_1) borç olmadığı için o yön de reddedilir.
+        with self.assertRaises(HTTPException) as ctx_wrong:
+            defterdar_app.add_settlement(
+                defterdar_app.SettlementCreate(
+                    cycle_start=self.cycle_start, amount=100.0, from_user="user_2", to_user="user_1"),
+                user_id="user_1",
+            )
+        self.assertEqual(ctx_wrong.exception.status_code, 422)
+        self.assertEqual(storage.load_ledger().get("settlements", []), [])
+
+        # Tam borç (500) kabul edilir ve hesap denk olur.
         res = defterdar_app.add_settlement(
             defterdar_app.SettlementCreate(
-                cycle_start=self.cycle_start,
-                amount=600.0,
-                from_user="user_1",
-                to_user="user_2",
-            ),
+                cycle_start=self.cycle_start, amount=500.0, from_user="user_1", to_user="user_2"),
             user_id="user_1",
         )
-        self.assertEqual(res["summary"]["settlement"]["net_balance"], 100.0)
-        self.assertIn("2. Kullanıcı → 1. Kullanıcıya", res["summary"]["settlement"]["summary_text"])
-
+        self.assertEqual(res["summary"]["settlement"]["net_balance"], 0.0)
 
 if __name__ == "__main__":
     unittest.main()

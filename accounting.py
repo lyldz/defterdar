@@ -267,6 +267,9 @@ def _compute_cycle_stats(
         amt = float(e.get("total_price", 0))
         scope = e.get("expense_scope", "ortak")
         payer = e.get("paid_by", "user_1")
+        if payer not in user_ortak_paid:
+            # Eski kayıtlarda tanımsız "kim ödedi" değeri: hesaplaşmadan düşmesin, sahibine (1. kullanıcı) yazılır.
+            payer = "user_1"
 
         cycle_total += amt
         if scope == "ortak":
