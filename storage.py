@@ -281,6 +281,8 @@ def _read_backup(backup_name: str, *, require_owner: bool = True) -> Dict[str, A
             snapshot = _validate_ledger_shape(json.load(backup), require_owner=require_owner)
         ensure_defaults(snapshot)
         normalize_ledger_dates(snapshot)
+        # Okunabilen ama geri yazılamayan (aşırı iç içe) yedeği de burada ele.
+        json.dumps(snapshot, ensure_ascii=False, indent=2)
         return snapshot
     except FileNotFoundError as exc:
         raise InvalidLedgerBackupError("Seçilen yedek bulunamadı.") from exc

@@ -103,6 +103,19 @@ class StorageRecoveryTests(unittest.TestCase):
         self.assertEqual(self.data_file.read_text(encoding="utf-8"), "{broken")
         self.assertEqual(list(self.backups_dir.glob("defterdar_corrupt_*.json")), [])
 
+    def test_backup_that_cannot_be_written_back_is_not_offered(self):
+        self.data_file.write_text("{broken", encoding="utf-8")
+        name = "defterdar_2026-12-15.json"
+        backup = storage.ensure_defaults({})
+        backup["expenses"] = [{"id": "x", "date": "2026-12-01", "deep": "DEEP"}]
+        text = json.dumps(backup).replace('"DEEP"', "[" * 1000 + "]" * 1000)
+        (self.backups_dir / name).write_text(text, encoding="utf-8")
+
+        self.assertEqual(storage.list_ledger_backups(), [])
+        with self.assertRaises(storage.InvalidLedgerBackupError):
+            storage.restore_ledger_backup(name, "0000")
+        self.assertEqual(self.data_file.read_text(encoding="utf-8"), "{broken")
+
     def test_ownerless_daily_backup_is_rewritten(self):
         ledger = storage.load_ledger()
         today = f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
