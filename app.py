@@ -25,6 +25,7 @@ from accounting import (
     compute_hand_debt_paid_tl,
     compute_summary,
     format_month_label,
+    get_asset_rate,
     get_15_to_14_cycle,
     is_shared_visible_expense,
     refresh_closing_snapshots,
@@ -1435,8 +1436,6 @@ def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depend
         ledger = load_ledger()
         for hd in ledger["hand_debts"]:
             if hd.get("id") == debt_id:
-                hd["paid_amount"] = round(float(hd.get("paid_amount", 0)) + payment.amount, 4)
-                hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount", 0)) - hd["paid_amount"], 4))
                 asset = hd.get("asset_type", "TRY")
                 payment_entry: Dict[str, Any] = {
                     "date": payment.date or datetime.now().strftime("%Y-%m-%d"),
@@ -1454,14 +1453,17 @@ def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depend
                         payment_entry["unit_rate_tl"] = round(float(payment.tl_amount) / float(payment.amount), 4)
                 else:
                     prices = ledger.get("settings", {}).get("gold_prices", {}) or {}
-                    raw_rate = prices.get(asset)
-                    try:
-                        unit_rate = float(raw_rate) if raw_rate is not None else 0.0
-                    except (TypeError, ValueError):
-                        unit_rate = 0.0
-                    if unit_rate > 0:
-                        payment_entry["tl_amount"] = round(float(payment.amount) * unit_rate, 2)
-                        payment_entry["unit_rate_tl"] = round(unit_rate, 4)
+                    unit_rate = get_asset_rate(asset, prices)
+                    if unit_rate is None:
+                        # Kur yoksa ödeme sessizce TL karşılıksız kaydedilmesin (cüzdandan düşmeden kalırdı).
+                        raise HTTPException(
+                            status_code=422,
+                            detail="Bu altın/döviz için kur girilmemiş. Ödemenin TL karşılığını yazın veya önce kuru girin.",
+                        )
+                    payment_entry["tl_amount"] = round(float(payment.amount) * unit_rate, 2)
+                    payment_entry["unit_rate_tl"] = round(unit_rate, 4)
+                hd["paid_amount"] = round(float(hd.get("paid_amount", 0)) + payment.amount, 4)
+                hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount", 0)) - hd["paid_amount"], 4))
                 hd.setdefault("payments", []).insert(0, payment_entry)
                 save_ledger(ledger)
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)

@@ -76,6 +76,8 @@ data class HandDebtItem(
     val paidAmount: Double = 0.0,
     val remainingAmount: Double,
     val remainingTlValue: Double,
+    /** Altın/döviz kuru girilmemişse true: TL karşılığı hesaplanamaz (0 TL değil, bilinmiyor). */
+    val rateMissing: Boolean = false,
     val borrowDate: String,
     val notes: String = ""
 )
@@ -539,6 +541,7 @@ object DefterdarApi {
                     paidAmount = h.optDouble("paid_amount", 0.0),
                     remainingAmount = h.optDouble("remaining_amount", 0.0),
                     remainingTlValue = h.optDouble("remaining_tl_value", 0.0),
+                    rateMissing = h.optBoolean("rate_missing", false),
                     borrowDate = h.optString("borrow_date", ""),
                     notes = h.optString("notes", "")
                 )
