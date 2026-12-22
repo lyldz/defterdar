@@ -180,6 +180,10 @@ def ensure_defaults(data: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
+def _has_owner(data: Dict[str, Any]) -> bool:
+    return any(user.get("id") == "user_1" for user in data.get("settings", {}).get("users", []))
+
+
 def _validate_ledger_shape(data: Any, *, require_owner: bool = False) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("Defter verisi JSON nesnesi olmalıdır.")
@@ -194,10 +198,7 @@ def _validate_ledger_shape(data: Any, *, require_owner: bool = False) -> Dict[st
         for user in users
     ):
         raise ValueError("Defter kullanıcı listesi geçersiz.")
-    if require_owner and not any(
-        user.get("id") == "user_1"
-        for user in users
-    ):
+    if require_owner and not _has_owner(data):
         raise ValueError("Yedekte PIN bilgisi olan birinci kullanıcı bulunamadı.")
 
     for key in (
@@ -269,7 +270,7 @@ def _atomic_write_bytes(target_path: Path, payload: bytes) -> None:
 
 
 def _read_backup(backup_name: str, *, require_owner: bool = True) -> Dict[str, Any]:
-    """Yedeği oku ve doğrula; geri yüklenemeyecek her yedek InvalidLedgerBackupError verir."""
+    """Yedeği oku, doğrula ve varsayılanlarla tamamla; geri yüklenemeyecek her yedek InvalidLedgerBackupError verir."""
     if not re.fullmatch(r"defterdar_\d{4}-\d{2}-\d{2}\.json", backup_name):
         raise InvalidLedgerBackupError("Geçersiz yedek dosyası.")
     backup_file = BACKUPS_DIR / backup_name
@@ -278,7 +279,10 @@ def _read_backup(backup_name: str, *, require_owner: bool = True) -> Dict[str, A
     try:
         with open(backup_file, "r", encoding="utf-8") as backup:
             snapshot = _validate_ledger_shape(json.load(backup), require_owner=require_owner)
+        ensure_defaults(snapshot)
         normalize_ledger_dates(snapshot)
+        # Okunabilen ama geri yazılamayan (aşırı iç içe) yedeği de burada ele.
+        json.dumps(snapshot, ensure_ascii=False, indent=2)
         return snapshot
     except FileNotFoundError as exc:
         raise InvalidLedgerBackupError("Seçilen yedek bulunamadı.") from exc
@@ -290,12 +294,12 @@ def _corrupt_copy_path() -> Path:
     return BACKUPS_DIR / f"defterdar_corrupt_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.json"
 
 
-def _ensure_daily_backup() -> None:
-    """Günün ilk yedeğini yaz; bugünkü yedek bozuksa onu kenara alıp yenisini yaz."""
+def _ensure_daily_backup(*, require_owner: bool) -> None:
+    """Günün ilk yedeğini yaz; bugünkü yedek geri yüklenemiyorsa kenara alıp yenisini yaz."""
     backup_file = BACKUPS_DIR / f"defterdar_{datetime.now().strftime('%Y-%m-%d')}.json"
     if backup_file.exists():
         try:
-            _read_backup(backup_file.name, require_owner=False)
+            _read_backup(backup_file.name, require_owner=require_owner)
             return
         except InvalidLedgerBackupError:
             os.replace(backup_file, _corrupt_copy_path())
@@ -308,7 +312,8 @@ def save_ledger(data: Dict[str, Any]) -> None:
         auto_backup = bool(data.get("settings", {}).get("auto_daily_backup", True))
         if auto_backup and DATA_FILE.exists():
             try:
-                _ensure_daily_backup()
+                # Defterin kendisi sahipsizse yedeği yenilemek onu geri yüklenebilir yapmaz.
+                _ensure_daily_backup(require_owner=_has_owner(data))
             except OSError as exc:
                 raise LedgerBackupError(
                     "Günlük defter yedeği oluşturulamadı; mevcut defter değiştirilmedi."
@@ -350,13 +355,12 @@ def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
         try:
             BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
             _atomic_write_bytes(_corrupt_copy_path(), DATA_FILE.read_bytes())
-            restored = ensure_defaults(snapshot)
-            _atomic_write_json(DATA_FILE, restored)
+            _atomic_write_json(DATA_FILE, snapshot)
         except OSError as exc:
             raise LedgerRestoreError(
                 "Geri yükleme tamamlanamadı; bozuk defter dosyası korundu."
             ) from exc
-        return restored
+        return snapshot
 
 
 def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any], reseal: bool = False) -> None:
