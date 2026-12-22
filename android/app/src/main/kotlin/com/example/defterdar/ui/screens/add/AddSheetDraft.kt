@@ -32,6 +32,7 @@ class AddSheetDraft {
     var showReceiptScanner by mutableStateOf(false)
     var defaultsInitialized by mutableStateOf(false)
     var isSaving by mutableStateOf(false)
+    private var defaultDay = todayIso()
 
     // Harcama taslağı
     var expenseDate by mutableStateOf(todayIso())
@@ -91,7 +92,21 @@ class AddSheetDraft {
     var cardMinAmount by mutableStateOf("")
     var cardDueDate by mutableStateOf(todayIso())
 
+    /** Uygulama gece açık kaldıysa elle değiştirilmemiş tarihleri bugüne taşır. */
+    fun rollDefaultDates(today: String = todayIso()) {
+        val old = defaultDay
+        if (today == old) return
+        if (expenseDate == old) expenseDate = today
+        if (parsedDate == old && parsedResult == null) parsedDate = today
+        if (incomeDate == old) incomeDate = today
+        if (billDate == old) billDate = today
+        if (cardDueDate == old) cardDueDate = today
+        if (aidatMonth == old.take(7)) aidatMonth = today.take(7)
+        defaultDay = today
+    }
+
     fun ensureDefaults(snapshot: LedgerSnapshot) {
+        rollDefaultDates()
         if (!defaultsInitialized) {
             expenseIsSahsi = snapshot.settings.defaultExpenseScope == "sahsi"
             expenseIsNakit = snapshot.settings.defaultPaymentMethod != "Kredi Kartı"
@@ -187,6 +202,7 @@ class AddSheetDraft {
         showReceiptScanner = false
         defaultsInitialized = false
         isSaving = false
+        defaultDay = todayIso()
 
         expenseDate = todayIso()
         expenseAmount = ""

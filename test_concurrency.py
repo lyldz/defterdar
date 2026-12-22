@@ -548,13 +548,16 @@ class LedgerConcurrencyTests(unittest.TestCase):
         def fake_run_git(args, timeout=30):
             cmd = args[0]
             observed[cmd] = is_lock_held_by_other_thread()
+            if cmd == "rev-parse":
+                return _FakeProc("main\n")
             if cmd == "diff":
                 return _FakeProc("data/defterdar.json\n")
             if cmd == "rev-list":
                 return _FakeProc("1\n")
             return _FakeProc("")
 
-        with patch.object(defterdar_app, "_run_git", side_effect=fake_run_git):
+        with patch.object(defterdar_app, "_run_git", side_effect=fake_run_git), \
+             patch.object(defterdar_app, "_github_repo_is_public", return_value=False):
             res = defterdar_app.sync_to_github(user_id="user_1")
 
         self.assertEqual(res["status"], "ok")

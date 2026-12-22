@@ -31,6 +31,37 @@ class FormattersTest {
     }
 
     @Test
+    fun parseMoney_readsTurkishAndPlainAmounts() {
+        val expected = mapOf(
+            "12,50" to 12.5, "12.50" to 12.5, "12.5" to 12.5, "1250" to 1250.0, " 1 250,50 " to 1250.5,
+            "1.250" to 1250.0, "1.250,50" to 1250.5, "1,250.50" to 1250.5, "1.250.000" to 1250000.0,
+            "1.250.000,75" to 1250000.75, "0.250" to 0.25, "1250.125" to 1250.125, "0" to 0.0, ",50" to 0.5, "12," to 12.0, "-5" to -5.0, "-1.250,5" to -1250.5
+        )
+        expected.forEach { (raw, value) -> assertEquals(raw, value, parseMoney(raw)!!, 0.0) }
+    }
+
+    @Test
+    fun parseMoney_rejectsUnreadableTextInsteadOfZero() {
+        listOf("", "abc", "1e9", "NaN", "Infinity", ",", "-", "1.25.0", "12.50,5", "1,2,3", "--5", "1.250.00", "99999999999999")
+            .forEach { assertNull(it, parseMoney(it)) }
+        assertEquals(0.0, parseOptionalMoney(" ")!!, 0.0)
+        assertNull(parseOptionalMoney("abc"))
+    }
+
+    @Test
+    fun parseQuantity_keepsThreeDecimals() {
+        assertEquals(1.25, parseQuantity("1.250")!!, 0.0)
+        assertEquals(1.25, parseQuantity("1,250")!!, 0.0)
+        assertEquals(1250.5, parseQuantity("1.250,5")!!, 0.0)
+    }
+
+    @Test
+    fun plainNumber_roundTripsThroughParseMoney() {
+        listOf(0.0, 1250.0, 12500000.0, 99.9, -45.25).forEach { assertEquals(it, parseMoney(plainNumber(it))!!, 0.0) }
+        assertEquals("12500000", plainNumber(12500000.0))
+    }
+
+    @Test
     fun assetDisplayName_mapsGoldAndFxProperly() {
         assertEquals("24A Gram", assetDisplayName("gram_24"))
         assertEquals("Çeyrek Altın", assetDisplayName("ceyrek"))

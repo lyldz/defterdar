@@ -39,8 +39,15 @@ data class OutboxFlushResult(
 internal class OutboxStore(
     private val dir: File,
     private val sender: suspend (PendingExpense) -> ExpenseAddResult,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val currentUser: () -> String = { "" }
 ) {
+    /** Kuyruk cihazda ortaktır; başka kullanıcının kaydı bu oturumla gönderilmez, sayılmaz, silinmez. */
+    private fun isMine(item: PendingExpense): Boolean {
+        val user = currentUser()
+        return user.isBlank() || item.paidBy.isBlank() || item.paidBy == user
+    }
+
     private val mutex = Mutex()
 
     @Volatile
@@ -153,15 +160,15 @@ internal class OutboxStore(
     }
 
     suspend fun count(): Int = mutex.withLock {
-        readListLocked().count { !it.rejected }
+        readListLocked().count { !it.rejected && isMine(it) }
     }
 
     suspend fun rejectedCount(): Int = mutex.withLock {
-        readListLocked().count { it.rejected }
+        readListLocked().count { it.rejected && isMine(it) }
     }
 
     suspend fun rejectedMessage(): String? = mutex.withLock {
-        readListLocked().lastOrNull { it.rejected && it.rejectionMessage.isNotBlank() }?.rejectionMessage
+        readListLocked().lastOrNull { it.rejected && isMine(it) && it.rejectionMessage.isNotBlank() }?.rejectionMessage
     }
 
     suspend fun rejectedItems(): List<PendingExpense> = mutex.withLock {
@@ -174,17 +181,17 @@ internal class OutboxStore(
             list.add(item)
         }
         writeListAtomicLocked(list)
-        list.count { !it.rejected }
+        list.count { !it.rejected && isMine(it) }
     }
 
     suspend fun flush(): OutboxFlushResult = mutex.withLock {
         val list = readListLocked()
         if (list.isEmpty()) return@withLock OutboxFlushResult(0, 0, 0)
-        if (list.none { !it.rejected }) {
+        if (list.none { !it.rejected && isMine(it) }) {
             return@withLock OutboxFlushResult(
                 sent = 0,
                 retryableCount = 0,
-                rejectedCount = list.size,
+                rejectedCount = list.count { it.rejected && isMine(it) },
                 rejectionMessage = null
             )
         }
@@ -193,7 +200,7 @@ internal class OutboxStore(
         var rejectionMessage: String? = null
         for (i in list.indices) {
             val item = list[i]
-            if (item.rejected) {
+            if (item.rejected || !isMine(item)) {
                 remaining.add(item)
                 continue
             }
@@ -221,8 +228,8 @@ internal class OutboxStore(
         writeListAtomicLocked(remaining)
         OutboxFlushResult(
             sent = sent,
-            retryableCount = remaining.count { !it.rejected },
-            rejectedCount = remaining.count { it.rejected },
+            retryableCount = remaining.count { !it.rejected && isMine(it) },
+            rejectedCount = remaining.count { it.rejected && isMine(it) },
             rejectionMessage = rejectionMessage
         )
     }
@@ -252,6 +259,7 @@ object OfflineOutbox {
         return stores.computeIfAbsent(key) {
             OutboxStore(
                 dir = dir,
+                currentUser = { DefterdarApi.currentUserId },
                 sender = { item ->
                     DefterdarApi.addExpenseWithResult(
                         date = item.date,

@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -224,6 +225,9 @@ def _validate_ledger_shape(data: Any, *, require_owner: bool = False) -> Dict[st
 def load_ledger() -> Dict[str, Any]:
     with _FILE_LOCK:
         if not DATA_FILE.exists():
+            if list_ledger_backups():
+                # Yedek varken boş defter açmak kaybı gizler ve sonraki yedekleri boş kayıtla ezer.
+                raise LedgerCorruptError("Defter dosyası bulunamadı, ama geri yüklenebilir yedek var.")
             default_data = ensure_defaults({})
             _atomic_write_json(DATA_FILE, default_data)
             return default_data
@@ -354,7 +358,8 @@ def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
 
         try:
             BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-            _atomic_write_bytes(_corrupt_copy_path(), DATA_FILE.read_bytes())
+            if DATA_FILE.exists():
+                _atomic_write_bytes(_corrupt_copy_path(), DATA_FILE.read_bytes())
             _atomic_write_json(DATA_FILE, snapshot)
         except OSError as exc:
             raise LedgerRestoreError(
@@ -363,14 +368,27 @@ def restore_ledger_backup(backup_name: str, owner_pin: str) -> Dict[str, Any]:
         return snapshot
 
 
+def _read_closing(path: Path) -> Dict[str, Any] | None:
+    """Kapanışı oku; okunamıyorsa kenara alıp None döndür (dönem defterden yeniden hesaplanır)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            closing = json.load(f)
+        if not isinstance(closing, dict):
+            raise ValueError("Kapanış JSON nesnesi değil.")
+        return closing
+    except (ValueError, RecursionError):
+        logging.getLogger(__name__).exception("Kapanış dosyası okunamadı, kenara alınıyor: %s", path.name)
+        os.replace(path, path.with_name(f"{path.name}.corrupt"))
+        return None
+
+
 def save_closing_snapshot(cycle_end: str, snapshot: Dict[str, Any], reseal: bool = False) -> None:
     with _FILE_LOCK:
         closing_file = CLOSINGS_DIR / f"closing_{cycle_end}.json"
-        if closing_file.exists():
+        previous = _read_closing(closing_file) if closing_file.exists() else None
+        if previous is not None:
             if not reseal:
                 return
-            with open(closing_file, "r", encoding="utf-8") as f:
-                previous = json.load(f)
             metadata = {"status", "revision", "revised_at"}
             previous_data = {k: v for k, v in previous.items() if k not in metadata}
             updated_data = {k: v for k, v in snapshot.items() if k not in metadata}
@@ -393,8 +411,10 @@ def load_all_closings() -> list[Dict[str, Any]]:
         if CLOSINGS_DIR.exists():
             for p in sorted(CLOSINGS_DIR.glob("closing_*.json"), reverse=True):
                 try:
-                    with open(p, "r", encoding="utf-8") as f:
-                        closings.append(json.load(f))
-                except Exception:
-                    pass
+                    closing = _read_closing(p)
+                except OSError:
+                    logging.getLogger(__name__).exception("Kapanış dosyası okunamadı: %s", p.name)
+                    continue
+                if closing is not None:
+                    closings.append(closing)
     return closings

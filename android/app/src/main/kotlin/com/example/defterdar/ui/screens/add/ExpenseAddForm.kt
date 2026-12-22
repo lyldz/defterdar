@@ -49,6 +49,7 @@ import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.motion.pressScale
+import com.example.defterdar.ui.parseMoney
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -104,6 +105,7 @@ fun ExpenseAddForm(
         draft.expenseNote.trim().ifBlank { resolvedCategory() }
 
     fun performSaveExpense(cleanDate: String, amt: Double) {
+        if (draft.isSaving) return
         val effectiveCategory = resolvedCategory()
         val effectiveItemName = resolvedItemName()
         val effectiveMerchant = draft.expenseMerchant.trim().ifBlank { "Genel" }
@@ -112,8 +114,8 @@ fun ExpenseAddForm(
         val effectiveCardId = if (draft.expenseIsNakit) "" else draft.expenseCardId
         val effectivePaidBy = snapshot.viewerUserId.ifBlank { DefterdarApi.currentUserId }.ifBlank { "user_1" }
 
+        draft.isSaving = true
         saveScope.launch {
-            draft.isSaving = true
             errorMsg = ""
             val requestId = UUID.randomUUID().toString()
             val result = DefterdarApi.addExpenseWithResult(
@@ -188,7 +190,7 @@ fun ExpenseAddForm(
     }
 
     if (pendingDuplicateConfirm) {
-        val amt = draft.expenseAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
+        val amt = parseMoney(draft.expenseAmount) ?: 0.0
         val cleanDate = draft.expenseDate.ifBlank { todayIso() }.trim()
         AlertDialog(
             onDismissRequest = { pendingDuplicateConfirm = false },
@@ -355,8 +357,8 @@ fun ExpenseAddForm(
                 enabled = !isSaving,
                 onClick = {
                     if (draft.isSaving) return@TextButton
+                    draft.isSaving = true
                     saveScope.launch {
-                        draft.isSaving = true
                         val ok = DefterdarApi.addExpense(
                             date = draft.expenseDate.ifBlank { todayIso() },
                             merchant = draft.expenseMerchant.ifBlank { "Market" },
@@ -429,7 +431,7 @@ fun ExpenseAddForm(
             }
             Button(
                 onClick = {
-                    val amt = draft.expenseAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    val amt = parseMoney(draft.expenseAmount) ?: 0.0
                     val cleanDate = draft.expenseDate.ifBlank { todayIso() }.trim()
                     if (!isValidIsoDate(cleanDate)) {
                         errorMsg = "Tarih YYYY-AA-GG formatında olmalı."
@@ -439,7 +441,7 @@ fun ExpenseAddForm(
                         errorMsg = "Geçerli bir tutar girin."
                         return@Button
                     }
-                    if (isSaving) return@Button
+                    if (draft.isSaving) return@Button
                     val effectiveName = resolvedItemName()
                     val hasDuplicate = snapshot.expenses.any {
                         it.date == cleanDate &&

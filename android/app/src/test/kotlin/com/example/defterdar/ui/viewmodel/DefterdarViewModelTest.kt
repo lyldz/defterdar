@@ -1,6 +1,10 @@
 package com.example.defterdar.ui.viewmodel
 
+import com.example.defterdar.data.LedgerSnapshot
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,5 +59,20 @@ class DefterdarViewModelTest {
                 automaticCycleStart = null
             )
         )
+    }
+
+    @Test
+    fun userSwitch_dropsPreviousUsersLedger() {
+        val owner = DefterdarUiState(
+            snapshot = LedgerSnapshot(viewerUserId = "user_1", walletBalance = 5000.0),
+            selectedCycleStart = "2026-11-15",
+            privacyInitialized = true
+        )
+        val partner = stateForUser(owner, "user_2")
+        assertEquals("user_2", partner.snapshot.viewerUserId)
+        assertEquals(0.0, partner.snapshot.walletBalance, 0.0)
+        assertNull(partner.selectedCycleStart)
+        assertFalse(partner.privacyInitialized)
+        assertSame(owner, stateForUser(owner, "user_1"))
     }
 }

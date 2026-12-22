@@ -386,4 +386,29 @@ class OfflineOutboxTest {
         assertEquals("", sentItems[0].paidBy)
         assertEquals("user_2", sentItems[1].paidBy)
     }
+
+    @Test
+    fun anotherUsersQueuedExpense_waitsForItsOwner() = runBlocking {
+        var user = "user_1"
+        val sent = mutableListOf<String>()
+        val store = OutboxStore(
+            dir = tempFolder.newFolder("outbox_owner"),
+            sender = { item -> sent.add(item.id); ExpenseAddResult.Saved },
+            currentUser = { user }
+        )
+        store.enqueue(sampleExpense("sahibin", paidBy = "user_1"))
+
+        user = "user_2"
+        store.enqueue(sampleExpense("ortagin", paidBy = "user_2"))
+        assertEquals(1, store.count())
+        val partner = store.flush()
+        assertEquals(1, partner.sent)
+        assertEquals(0, partner.retryableCount)
+        assertEquals(listOf("ortagin"), sent)
+
+        user = "user_1"
+        assertEquals(1, store.count())
+        assertEquals(1, store.flush().sent)
+        assertEquals(listOf("ortagin", "sahibin"), sent)
+    }
 }

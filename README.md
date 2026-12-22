@@ -66,9 +66,8 @@ Sistem iki parçadan oluşur:
 ### Yedekleme
 - Günlük otomatik yerel yedek
 - Ayarları JSON olarak dışa/içe aktarma ve varsayılanlara sıfırlama
-- Defteri tek dokunuşla özel GitHub deposuna gönderme
 
-Defter dosyası bozulursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` yalnızca doğrulamadan geçen, geri yüklenebilir günlük yedekleri listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır. O günün yedeği bozuksa sonraki kayıtta kenara alınıp sağlam defterden yeniden yazılır; yedek hiç yazılamazsa kayıt `503` ile reddedilir.
+Defter dosyası bozulursa veya yedekleri dururken kaybolursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` yalnızca doğrulamadan geçen, geri yüklenebilir günlük yedekleri listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır. O günün yedeği bozuksa sonraki kayıtta kenara alınıp sağlam defterden yeniden yazılır; yedek hiç yazılamazsa kayıt `503` ile reddedilir.
 
 ## Teknoloji Yığını ve Mimari
 
@@ -221,7 +220,7 @@ Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar
 
 ### GitHub yedekleme
 
-**Private GitHub'a Yedekle** düğmesi `data/defterdar.json` ve `data/closings/` yollarını commit'leyip `origin` deposunun `main` dalına gönderir. Bunun için sunucudaki depo kopyasının `main` dalında ve push yetkili olması gerekir (kimlik doğrulama için `gh auth login`).
+**Private GitHub'a Yedekle** düğmesi `data/defterdar.json` ve `data/closings/` yollarını commit'leyip `origin` deposunun `main` dalına göndermek içindir. Depo herkese açıksa veya kopya `main` dalında değilse düğme hiçbir şey göndermeden hata verir. `data/` klasörü `.gitignore` içinde olduğundan düğme bu depoda çalışmaz; ayrı bir özel yedek deposu gerekir.
 
 > [!CAUTION]
 > Defter ve yüklenen fişler gerçek finansal veri içerir. Depoyu herkese açık yapmayın.

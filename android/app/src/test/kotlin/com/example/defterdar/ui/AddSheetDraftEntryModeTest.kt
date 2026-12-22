@@ -31,4 +31,15 @@ class AddSheetDraftEntryModeTest {
         assertEquals(AddEntryKind.BILL, draft.activeKind)
         assertEquals(1, draft.billSub)
     }
+
+    @Test
+    fun midnight_movesUntouchedDatesButKeepsChosenOnes() {
+        val draft = AddSheetDraft()
+        draft.billDate = "2026-01-05"
+        draft.rollDefaultDates("2099-01-02")
+        assertEquals("2099-01-02", draft.expenseDate)
+        assertEquals("2099-01-02", draft.incomeDate)
+        assertEquals("2099-01", draft.aidatMonth)
+        assertEquals("2026-01-05", draft.billDate)
+    }
 }

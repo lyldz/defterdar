@@ -1,5 +1,6 @@
 import re
 from datetime import date as _date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 # 10 Color-Coded Main Category Groups (Google Play: Wallet, Bluecoins, Spendee, Money Manager benchmark)
@@ -379,6 +380,15 @@ def enforce_bill_and_special_rules(e: Dict[str, Any]) -> Dict[str, Any]:
     e["group_icon"] = grp["icon"]
 
     return e
+
+
+def line_total(quantity: float, unit_price: float) -> float:
+    """Miktar × birim fiyat, kuruşa yarım yukarı yuvarlanır (1,5 × 12,35 = 18,525 -> 18,53).
+
+    float çarpımı yarım kuruşu bazen aşağı atar; fiş ve terazi ise yukarı yuvarlar.
+    """
+    exact = Decimal(str(quantity)) * Decimal(str(unit_price))
+    return float(exact.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 _DATE_PART_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")

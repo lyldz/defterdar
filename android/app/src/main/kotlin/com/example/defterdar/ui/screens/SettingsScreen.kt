@@ -31,6 +31,8 @@ import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.security.BiometricHelper
 import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.normalizeServerUrl
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.UpdateManager
@@ -80,8 +82,8 @@ fun SettingsScreen(
     var isTestingServer by remember { mutableStateOf(false) }
     var serverTestOk by remember { mutableStateOf("") }
     var serverTestErr by remember { mutableStateOf("") }
-    var openingStr by remember(initial) { mutableStateOf(initial.openingBalance.toString()) }
-    var aidatStr by remember(initial) { mutableStateOf(initial.monthlyAidatAmount.toString()) }
+    var openingStr by remember(initial) { mutableStateOf(plainNumber(initial.openingBalance)) }
+    var aidatStr by remember(initial) { mutableStateOf(plainNumber(initial.monthlyAidatAmount)) }
     var autoLockStr by remember(initial) { mutableStateOf(initial.autoLockMinutes.toString()) }
     var sessionDaysStr by remember(initial) { mutableStateOf(initial.sessionMaxAgeDays.toString()) }
     var cycleDayStr by remember(initial) { mutableStateOf(initial.cycleStartDay.toString()) }
@@ -386,11 +388,17 @@ fun SettingsScreen(
                             Toast.makeText(context, "Sunucu URL http:// veya https:// ile başlamalı.", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
+                        val opening = parseMoney(openingStr)
+                        val aidat = parseMoney(aidatStr)
+                        if (opening == null || aidat == null || aidat < 0.0) {
+                            Toast.makeText(context, "Başlangıç bakiyesi veya aidat tutarı geçersiz.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         DefterdarApi.baseUrl = validUrl
                         prefs.edit().putString("server_url", validUrl).apply()
                         val updated = s.copy(
-                            openingBalance = openingStr.replace(",", ".").toDoubleOrNull() ?: s.openingBalance,
-                            monthlyAidatAmount = (aidatStr.replace(",", ".").toDoubleOrNull() ?: s.monthlyAidatAmount).coerceAtLeast(0.0),
+                            openingBalance = opening,
+                            monthlyAidatAmount = aidat,
                             autoLockMinutes = (autoLockStr.toIntOrNull() ?: s.autoLockMinutes).coerceIn(1, 60),
                             sessionMaxAgeDays = (sessionDaysStr.toIntOrNull() ?: s.sessionMaxAgeDays).coerceIn(1, 30),
                             cycleStartDay = (cycleDayStr.toIntOrNull() ?: s.cycleStartDay).coerceIn(1, 31),

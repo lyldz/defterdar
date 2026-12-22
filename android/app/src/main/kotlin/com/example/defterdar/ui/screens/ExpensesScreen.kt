@@ -44,6 +44,9 @@ import com.example.defterdar.ui.isDateInCycle
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.motion.SwipeableTransactionRow
 import com.example.defterdar.ui.parseHexColor
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.parseQuantity
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -548,10 +551,10 @@ fun ExpensesScreen(
             categories = snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
             categoryUsage = snapshot.categoryUsage,
             onDismiss = { editingItem = null },
-            onSave = { date, merchant, name, cat, qty, total, expScope, payment ->
+            onSave = { date, merchant, name, cat, qty, total, expScope, payment, onFailed ->
                 scope.launch {
                     val ok = onUpdateExpense(item.id, date, merchant, name, cat, qty, total, expScope, payment)
-                    if (ok) editingItem = null
+                    if (ok) editingItem = null else onFailed()
                 }
             },
             onDelete = {
@@ -940,7 +943,8 @@ private fun EditExpenseBottomSheet(
         quantity: Double,
         totalPrice: Double,
         scope: String,
-        paymentMethod: String
+        paymentMethod: String,
+        onFailed: () -> Unit
     ) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -948,8 +952,8 @@ private fun EditExpenseBottomSheet(
     var merchant by remember { mutableStateOf(item.merchant) }
     var name by remember { mutableStateOf(item.itemName) }
     var category by remember { mutableStateOf(item.category) }
-    var qtyStr by remember { mutableStateOf(item.quantity.toString()) }
-    var totalStr by remember { mutableStateOf(item.totalPrice.toString()) }
+    var qtyStr by remember { mutableStateOf(plainNumber(item.quantity)) }
+    var totalStr by remember { mutableStateOf(plainNumber(item.totalPrice)) }
     var expScope by remember { mutableStateOf(item.expenseScope) }
     var payment by remember { mutableStateOf(item.paymentMethod) }
     var validationError by remember { mutableStateOf("") }
@@ -1082,16 +1086,22 @@ private fun EditExpenseBottomSheet(
 
             Button(
                 onClick = {
-                    val total = totalStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val qty = qtyStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    val total = parseMoney(totalStr) ?: 0.0
+                    val qty = parseQuantity(qtyStr) ?: 0.0
                     when {
                         !com.example.defterdar.ui.isValidIsoDate(date) -> validationError = "Tarih YYYY-AA-GG formatında olmalı."
                         name.isBlank() -> validationError = "Lütfen bir ürün/açıklama adı girin."
                         qty <= 0.0 -> validationError = "Adet sıfırdan büyük olmalı."
-                        total <= 0.0 -> validationError = "Tutar sıfırdan büyük olmalı."
+                        total == 0.0 -> validationError = "Geçerli bir tutar girin."
+                        // Eksi tutar yalnız fiş indirim satırıdır; normal harcama yanlışlıkla eksiye çevrilmesin.
+                        total < 0.0 && item.totalPrice >= 0.0 -> validationError = "Tutar sıfırdan büyük olmalı."
                         !isSaving -> {
                             isSaving = true
-                            onSave(date.trim(), merchant.trim(), name.trim(), category, qty, total, expScope, payment)
+                            validationError = ""
+                            onSave(date.trim(), merchant.trim(), name.trim(), category, qty, total, expScope, payment) {
+                                isSaving = false
+                                validationError = "Kaydedilemedi. Bağlantıyı kontrol edip yeniden deneyin."
+                            }
                         }
                     }
                 },
@@ -1124,7 +1134,9 @@ private fun EditExpenseBottomSheet(
             confirmButton = {
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { millis ->
-                        date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+                        date = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                            .format(Date(millis))
                     }
                     showDatePicker = false
                 }) { Text("Seç", fontWeight = FontWeight.Bold) }

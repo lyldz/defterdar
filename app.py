@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -16,10 +17,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from accounting import (
     compute_hand_debt_paid_tl,
@@ -40,7 +42,7 @@ from pdf_parser import (
     parse_receipt_or_statement_text,
     validate_uploaded_content,
 )
-from rules import enforce_bill_and_special_rules, normalize_iso_date, normalize_merchant_tag
+from rules import enforce_bill_and_special_rules, line_total, normalize_iso_date, normalize_merchant_tag
 from settings_schema import (
     CONFIG_KEYS,
     export_settings_json,
@@ -87,7 +89,7 @@ def ledger_corrupt_error_handler(_request: Request, _exc: LedgerCorruptError):
         status_code=503,
         content={
             "detail": (
-                "Defter dosyası bozuk; veriler değiştirilmedi. "
+                "Defter dosyası bozuk veya eksik; veriler değiştirilmedi. "
                 "Kurtarma seçenekleri için /api/recovery adresini kullanın."
             )
         },
@@ -115,6 +117,14 @@ def invalid_ledger_backup_error_handler(_request: Request, _exc: InvalidLedgerBa
     return JSONResponse(status_code=400, content={"detail": str(_exc)})
 
 
+@app.exception_handler(RequestValidationError)
+def invalid_request_handler(_request: Request, exc: RequestValidationError):
+    """Alan hatasını okunur metin olarak döndür (varsayılan yanıt NaN girdide kendisi çöker)."""
+    fields = sorted({".".join(str(p) for p in e.get("loc", ())[1:]) for e in exc.errors()} - {""})
+    detail = f"Geçersiz veya eksik bilgi: {', '.join(fields)}." if fields else "Gönderilen bilgi geçersiz."
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:8765", "http://127.0.0.1:8765", "http://100.110.62.3:8765"],
@@ -125,6 +135,8 @@ app.add_middleware(
 
 # Active in-memory sessions: token -> user_id
 ACTIVE_SESSIONS: Dict[str, str] = {}
+# token -> bitiş zamanı; çerezin süresi sunucuda da geçerli olsun
+SESSION_EXPIRES: Dict[str, float] = {}
 SESSION_COOKIE_NAME = "defterdar_session"
 
 
@@ -195,15 +207,22 @@ def _login_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _session_user_id(token: Optional[str]) -> Optional[str]:
+    if token and SESSION_EXPIRES.get(token, float("inf")) <= time.time():
+        ACTIVE_SESSIONS.pop(token, None)
+        SESSION_EXPIRES.pop(token, None)
+    return ACTIVE_SESSIONS.get(token) if token else None
+
+
 def get_current_user_id(defterdar_session: Optional[str] = Cookie(default=None)) -> str:
     ledger = load_ledger()
     settings = ledger.get("settings", {})
     lock_enabled = settings.get("lock_enabled", True)
     if not lock_enabled:
         return "user_1"
-    if not defterdar_session or defterdar_session not in ACTIVE_SESSIONS:
+    uid = _session_user_id(defterdar_session)
+    if uid is None:
         raise HTTPException(status_code=401, detail="Oturum kilitli. Lütfen PIN kodunuzu girin.")
-    uid = ACTIVE_SESSIONS[defterdar_session]
     user_obj = next((u for u in settings.get("users", []) if u.get("id") == uid), None)
     if user_obj is not None and user_obj.get("enabled", True) is False:
         ACTIVE_SESSIONS.pop(defterdar_session, None)
@@ -211,13 +230,66 @@ def get_current_user_id(defterdar_session: Optional[str] = Cookie(default=None))
     return uid
 
 
+# Yanıtı ağda kaybolan bir kaydı istemci aynı kimlikle yineleyince ikinci kayıt oluşmasın.
+REPLAY_TTL_SECONDS = 900.0
+REPLAY_MAX_ENTRIES = 100
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+class _Replay:
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.created = time.monotonic()
+        self.reply: Optional[Tuple[int, bytes, Dict[str, str]]] = None
+
+
+_REPLAYS: Dict[Tuple[str, str, str, str], _Replay] = {}
+
+
+def _replay_entry(key: Tuple[str, str, str, str]) -> _Replay:
+    oldest_allowed = time.monotonic() - REPLAY_TTL_SECONDS
+    for old in [k for k, v in _REPLAYS.items() if v.created < oldest_allowed]:
+        _REPLAYS.pop(old, None)
+    while len(_REPLAYS) >= REPLAY_MAX_ENTRIES and key not in _REPLAYS:
+        _REPLAYS.pop(next(iter(_REPLAYS)))
+    return _REPLAYS.setdefault(key, _Replay())
+
+
+@app.middleware("http")
+async def replay_repeated_request(request: Request, call_next):
+    request_id = request.headers.get("x-request-id", "")
+    path = request.url.path
+    if (
+        request.method not in ("POST", "PUT")
+        or not _REQUEST_ID_RE.fullmatch(request_id)
+        or path.startswith(("/api/auth/", "/api/recovery"))
+    ):
+        return await call_next(request)
+    try:
+        user_id = await run_in_threadpool(get_current_user_id, request.cookies.get(SESSION_COOKIE_NAME))
+    except (HTTPException, LedgerCorruptError):
+        return await call_next(request)  # hatayı ucun kendisi üretsin
+
+    entry = _replay_entry((user_id, request.method, path, request_id))
+    async with entry.lock:  # ilk istek sürerken gelen yineleme sonucu bekler
+        if entry.reply is None:
+            response = await call_next(request)
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            reply = (response.status_code, body, dict(response.headers))
+            if 200 <= response.status_code < 300:
+                entry.reply = reply
+        else:
+            reply = entry.reply
+    return Response(content=reply[1], status_code=reply[0], headers=reply[2])
+
+
 def _require_user_1(user_id: str, detail: str = "Bu işlem için yalnızca 1. Kullanıcı yetkilidir.") -> None:
     if user_id != "user_1":
         raise HTTPException(status_code=403, detail=detail)
 
 
-def _revoke_user_sessions(target_user_id: str) -> None:
-    for tok in [t for t, uid in ACTIVE_SESSIONS.items() if uid == target_user_id]:
+def _revoke_user_sessions(target_user_id: str, keep: Optional[str] = None) -> None:
+    for tok in [t for t, uid in ACTIVE_SESSIONS.items() if uid == target_user_id and t != keep]:
         ACTIVE_SESSIONS.pop(tok, None)
 
 
@@ -284,6 +356,14 @@ def _require_reasonable_receipt_date(value: Optional[str], field: str = "date") 
     return value
 
 
+def _require_total(quantity: float, unit_price: float, total: Optional[float] = None) -> float:
+    """Satır toplamı: verilmişse kuruşa yuvarlanır, yoksa miktar × birim fiyat."""
+    value = line_total(1, total) if total is not None else line_total(quantity, unit_price)
+    if abs(value) > MAX_AMOUNT:
+        raise HTTPException(status_code=422, detail="Tutar çok büyük.")
+    return value
+
+
 def _reseal_closings(ledger: Dict[str, Any], dates: List[str]) -> None:
     """Etkilenen arşivlenmiş dönem kapanışlarını yeniden mühürle.
 
@@ -294,6 +374,12 @@ def _reseal_closings(ledger: Dict[str, Any], dates: List[str]) -> None:
         refresh_closing_snapshots(ledger, dates)
     except Exception:
         logging.getLogger(__name__).exception("Kapanış arşivi yeniden mühürlenemedi")
+
+
+def _reseal_if_opening_changed(ledger: Dict[str, Any], old_opening: Any) -> None:
+    """Açılış bakiyesi bütün dönemlerin devredenini değiştirir."""
+    if ledger["settings"].get("opening_balance") != old_opening:
+        _reseal_closings(ledger, ["0001-01-01"])
 
 
 def _remove_by_id(ledger: Dict[str, Any], key: str, item_id: str, not_found: str) -> Dict[str, Any]:
@@ -316,7 +402,7 @@ def _sync_receipt(ledger: Dict[str, Any], receipt_id: str) -> None:
     for r in ledger.get("receipts", []):
         if r.get("id") == receipt_id:
             r["item_count"] = len(items)
-            r["total_amount"] = round(sum(float(e.get("total_price", 0)) for e in items), 2)
+            r["total_amount"] = round(sum(float(e.get("total_price") or 0) for e in items), 2)
 
 
 def _update_by_id(ledger: Dict[str, Any], key: str, item_id: str, payload: BaseModel, not_found: str,
@@ -324,24 +410,45 @@ def _update_by_id(ledger: Dict[str, Any], key: str, item_id: str, payload: BaseM
     """Gönderilen (None olmayan) alanları kayda yazar; tarih alanları ISO olmalı."""
     changes = payload.model_dump(exclude_none=True)
     for f in date_fields:
-        if changes.get(f):
+        # Yalnızca vade tarihi boşaltılabilir; tarihi silinen kayıt hiçbir döneme girmez.
+        if changes.get(f) or (f in changes and f != "due_date"):
             changes[f] = _require_iso_date(changes[f], f)
     target = next((x for x in ledger.get(key, []) if x.get("id") == item_id), None)
     if target is None:
         raise HTTPException(status_code=404, detail=not_found)
     for k, v in changes.items():
-        target[k] = round(v, 4) if isinstance(v, float) else v
+        # Borç miktarı gram/adet olabilir; diğer tutarlar kuruşa yuvarlanır.
+        target[k] = round(v, 4 if k == "borrowed_amount" else 2) if isinstance(v, float) else v
     return target
 
 
 # --- Pydantic Schemas ---
 
-class PinLoginInput(BaseModel):
+# Kuruşun float'ta kesin kaldığı ve toplamların taşmadığı üst sınır (1 trilyon).
+MAX_AMOUNT = 1_000_000_000_000.0
+
+
+class ApiInput(BaseModel):
+    """İstek gövdelerinin tabanı: NaN/Infinity ve mantıksız büyük sayılar deftere giremez."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _limit_numbers(self):
+        for name in type(self).model_fields:
+            value = getattr(self, name)
+            for number in value.values() if isinstance(value, dict) else (value,):
+                if isinstance(number, float) and abs(number) > MAX_AMOUNT:
+                    raise ValueError(f"{name}: tutar çok büyük")
+        return self
+
+
+class PinLoginInput(ApiInput):
     pin: str = Field(max_length=128)
     user_id: Optional[str] = None
 
 
-class SecuritySettingsUpdate(BaseModel):
+class SecuritySettingsUpdate(ApiInput):
     app_name: Optional[str] = None
     currency: Optional[str] = None
     opening_balance: Optional[float] = None
@@ -370,16 +477,16 @@ class SecuritySettingsUpdate(BaseModel):
     user_2_new_pin: Optional[str] = None
 
 
-class SettingsImportInput(BaseModel):
+class SettingsImportInput(ApiInput):
     raw_json: str
 
 
-class LedgerRecoveryInput(BaseModel):
+class LedgerRecoveryInput(ApiInput):
     backup_name: str = Field(max_length=100)
     pin: str = Field(max_length=128)
 
 
-class ExpenseItemCreate(BaseModel):
+class ExpenseItemCreate(ApiInput):
     date: str
     merchant: str
     item_name: str = Field(min_length=1)
@@ -399,7 +506,7 @@ class ExpenseItemCreate(BaseModel):
     client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
 
-class ExpenseItemUpdate(BaseModel):
+class ExpenseItemUpdate(ApiInput):
     card_id: Optional[str] = None
     date: Optional[str] = None
     merchant: Optional[str] = None
@@ -415,7 +522,7 @@ class ExpenseItemUpdate(BaseModel):
     notes: Optional[str] = None
 
 
-class BulkReceiptItemCreate(BaseModel):
+class BulkReceiptItemCreate(ApiInput):
     date: Optional[str] = None
     merchant: Optional[str] = None
     item_name: str = Field(min_length=1)
@@ -431,7 +538,7 @@ class BulkReceiptItemCreate(BaseModel):
     notes: str = ""
 
 
-class BulkReceiptCreate(BaseModel):
+class BulkReceiptCreate(ApiInput):
     date: str
     merchant: str
     source_type: str = "Market Fişi"
@@ -442,7 +549,7 @@ class BulkReceiptCreate(BaseModel):
     items: List[BulkReceiptItemCreate]
 
 
-class IncomeCreate(BaseModel):
+class IncomeCreate(ApiInput):
     date: str
     title: str
     category: str = "Maaş (Net)"
@@ -452,7 +559,7 @@ class IncomeCreate(BaseModel):
     notes: str = ""
 
 
-class PayrollWithBankDeductionCreate(BaseModel):
+class PayrollWithBankDeductionCreate(ApiInput):
     date: str
     title: str = "Aylık Maaş"
     gross_earned: float = 0.0
@@ -464,7 +571,7 @@ class PayrollWithBankDeductionCreate(BaseModel):
     notes: str = ""
 
 
-class BankDeductionCreate(BaseModel):
+class BankDeductionCreate(ApiInput):
     date: str
     title: str
     category: str = "Banka Kesintisi / Masraf"
@@ -473,7 +580,7 @@ class BankDeductionCreate(BaseModel):
     notes: str = ""
 
 
-class CreditCardCreate(BaseModel):
+class CreditCardCreate(ApiInput):
     card_name: str
     bank_name: str
     statement_debt: float = Field(ge=0)
@@ -483,14 +590,14 @@ class CreditCardCreate(BaseModel):
     notes: str = ""
 
 
-class DebtPaymentInput(BaseModel):
+class DebtPaymentInput(ApiInput):
     amount: float = Field(gt=0)
     date: Optional[str] = None
     notes: str = ""
     tl_amount: Optional[float] = Field(default=None, ge=0)
 
 
-class HandDebtCreate(BaseModel):
+class HandDebtCreate(ApiInput):
     subtab: str = "Altın Borcu"
     creditor: str
     asset_type: str = "gram_24"
@@ -502,7 +609,7 @@ class HandDebtCreate(BaseModel):
     notes: str = ""
 
 
-class IncomeUpdate(BaseModel):
+class IncomeUpdate(ApiInput):
     date: Optional[str] = None
     title: Optional[str] = None
     category: Optional[str] = None
@@ -510,7 +617,7 @@ class IncomeUpdate(BaseModel):
     notes: Optional[str] = None
 
 
-class BankDeductionUpdate(BaseModel):
+class BankDeductionUpdate(ApiInput):
     date: Optional[str] = None
     title: Optional[str] = None
     category: Optional[str] = None
@@ -519,7 +626,7 @@ class BankDeductionUpdate(BaseModel):
     notes: Optional[str] = None
 
 
-class CreditCardUpdate(BaseModel):
+class CreditCardUpdate(ApiInput):
     card_name: Optional[str] = None
     bank_name: Optional[str] = None
     statement_debt: Optional[float] = Field(default=None, ge=0)
@@ -531,7 +638,7 @@ class CreditCardUpdate(BaseModel):
     new_statement: bool = False
 
 
-class HandDebtUpdate(BaseModel):
+class HandDebtUpdate(ApiInput):
     creditor: Optional[str] = None
     borrowed_amount: Optional[float] = Field(default=None, gt=0)
     borrow_date: Optional[str] = None
@@ -539,16 +646,16 @@ class HandDebtUpdate(BaseModel):
     notes: Optional[str] = None
 
 
-class AidatUpdate(BaseModel):
+class AidatUpdate(ApiInput):
     amount: Optional[float] = Field(default=None, gt=0)
     notes: Optional[str] = None
 
 
-class BudgetsUpdate(BaseModel):
+class BudgetsUpdate(ApiInput):
     budgets: Dict[str, float]
 
 
-class RecurringCreate(BaseModel):
+class RecurringCreate(ApiInput):
     kind: str = Field(pattern="^(expense|income|deduction)$")
     title: str = Field(min_length=1)
     amount: float = Field(gt=0)
@@ -562,12 +669,12 @@ class RecurringCreate(BaseModel):
     mark_applied_date: Optional[str] = None  # formdan kaydedilip aynı anda tekrarlayan yapıldıysa bu dönemi "eklendi" say
 
 
-class RecurringApply(BaseModel):
+class RecurringApply(ApiInput):
     date: Optional[str] = None
     amount: Optional[float] = Field(default=None, gt=0)
 
 
-class GoldPricesUpdate(BaseModel):
+class GoldPricesUpdate(ApiInput):
     gram_24: float
     gram_22: float
     ceyrek: float
@@ -578,18 +685,18 @@ class GoldPricesUpdate(BaseModel):
     eur: float
 
 
-class CategoryAddInput(BaseModel):
+class CategoryAddInput(ApiInput):
     group: str
     name: str
     parent_tab: Optional[str] = None
 
 
-class CategoryReorderInput(BaseModel):
+class CategoryReorderInput(ApiInput):
     group: str
     categories: List[str]
 
 
-class CustomEntryCreate(BaseModel):
+class CustomEntryCreate(ApiInput):
     tab_name: str
     subtab_name: str = "Genel"
     date: str
@@ -599,15 +706,15 @@ class CustomEntryCreate(BaseModel):
     notes: str = ""
 
 
-class AidatCreate(BaseModel):
-    month_key: str
-    amount: float = 500.0
-    status: str = "unpaid"
+class AidatCreate(ApiInput):
+    month_key: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    amount: float = Field(default=500.0, gt=0)
+    status: str = Field(default="unpaid", pattern="^(paid|unpaid)$")
     paid_date: str = ""
     notes: str = ""
 
 
-class SettlementCreate(BaseModel):
+class SettlementCreate(ApiInput):
     cycle_start: str
     amount: float
     from_user: str = "user_2"
@@ -647,7 +754,7 @@ def auth_status(defterdar_session: Optional[str] = Cookie(default=None)):
             **extra_ui,
         }
 
-    uid = ACTIVE_SESSIONS.get(defterdar_session) if defterdar_session else None
+    uid = _session_user_id(defterdar_session)
     return {
         "authenticated": bool(uid),
         "user_id": uid,
@@ -719,12 +826,16 @@ def auth_login(
     token = secrets.token_urlsafe(32)
     ACTIVE_SESSIONS[token] = matched_user["id"]
     max_age_days = int(ledger.get("settings", {}).get("session_max_age_days", 7) or 7)
+    max_age = 60 * 60 * 24 * max(1, min(30, max_age_days))
+    for old in [t for t in SESSION_EXPIRES if t not in ACTIVE_SESSIONS]:
+        SESSION_EXPIRES.pop(old, None)
+    SESSION_EXPIRES[token] = time.time() + max_age
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
-        max_age=60 * 60 * 24 * max(1, min(30, max_age_days)),
+        max_age=max_age,
     )
     return {"status": "ok", "user_id": matched_user["id"], "name": matched_user["name"]}
 
@@ -791,12 +902,20 @@ def auth_logout(response: Response, defterdar_session: Optional[str] = Cookie(de
 
 
 @app.put("/api/auth/settings")
-def update_security_settings(payload: SecuritySettingsUpdate, user_id: str = Depends(get_current_user_id)):
+def update_security_settings(
+    payload: SecuritySettingsUpdate,
+    user_id: str = Depends(get_current_user_id),
+    defterdar_session: Optional[str] = Cookie(default=None),
+):
     if user_id != "user_1":
         raise HTTPException(status_code=403, detail="Ayarları sadece 1. Kullanıcı değiştirebilir.")
+    for new_pin in (payload.user_1_new_pin, payload.user_2_new_pin):
+        if new_pin and len(new_pin.strip()) < 4:
+            raise HTTPException(status_code=422, detail="PIN en az 4 haneli olmalı.")
     with ledger_lock():
         ledger = load_ledger()
         settings = ledger["settings"]
+        old_opening = settings.get("opening_balance")
 
         updates = {k: getattr(payload, k) for k in CONFIG_KEYS if getattr(payload, k, None) is not None}
         settings = sanitize_settings(updates, settings)
@@ -805,22 +924,24 @@ def update_security_settings(payload: SecuritySettingsUpdate, user_id: str = Dep
         users = settings.get("users", [])
         for u in users:
             if u["id"] == "user_1":
-                if payload.user_1_name:
+                if (payload.user_1_name or "").strip():
                     u["name"] = payload.user_1_name.strip()
-                if payload.user_1_new_pin and len(payload.user_1_new_pin.strip()) >= 4:
+                if payload.user_1_new_pin:
                     u["pin_hash"] = hash_pin(payload.user_1_new_pin)
+                    _revoke_user_sessions("user_1", keep=defterdar_session)  # bu cihaz açık kalır
             elif u["id"] == "user_2":
                 if payload.user_2_enabled is not None:
                     u["enabled"] = payload.user_2_enabled
                     if payload.user_2_enabled is False:
                         _revoke_user_sessions("user_2")
-                if payload.user_2_name:
+                if (payload.user_2_name or "").strip():
                     u["name"] = payload.user_2_name.strip()
-                if payload.user_2_new_pin and len(payload.user_2_new_pin.strip()) >= 4:
+                if payload.user_2_new_pin:
                     u["pin_hash"] = hash_pin(payload.user_2_new_pin)
                     _revoke_user_sessions("user_2")
 
         save_ledger(ledger)
+        _reseal_if_opening_changed(ledger, old_opening)
         safe_ledger, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "ledger": safe_ledger, "summary": summary}
 
@@ -838,8 +959,10 @@ def reset_settings_endpoint(user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Ayarları sadece 1. Kullanıcı sıfırlayabilir.")
     with ledger_lock():
         ledger = load_ledger()
+        old_opening = ledger["settings"].get("opening_balance")
         ledger["settings"] = reset_scalar_settings(ledger.get("settings", {}))
         save_ledger(ledger)
+        _reseal_if_opening_changed(ledger, old_opening)
         safe_ledger, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "ledger": safe_ledger, "summary": summary}
 
@@ -865,8 +988,10 @@ def import_settings_endpoint(payload: SettingsImportInput, user_id: str = Depend
         updated, err = parse_settings_json(payload.raw_json, ledger.get("settings", {}))
         if err or updated is None:
             raise HTTPException(status_code=400, detail=err or "Geçersiz ayar dosyası.")
+        old_opening = ledger["settings"].get("opening_balance")
         ledger["settings"] = updated
         save_ledger(ledger)
+        _reseal_if_opening_changed(ledger, old_opening)
         safe_ledger, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "ledger": safe_ledger, "summary": summary}
 
@@ -930,7 +1055,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
                     raise HTTPException(status_code=403, detail="Bu istek kimliği başka bir kullanıcıya ait.")
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
                 return {"status": "ok", "item": existing, "summary": summary}
-        total_p = item.total_price if item.total_price is not None else round(item.quantity * item.unit_price, 2)
+        total_p = _require_total(item.quantity, item.unit_price, item.total_price)
         new_item = {
             "id": f"exp_{uuid.uuid4().hex[:8]}",
             "receipt_id": item.receipt_id or "",
@@ -941,7 +1066,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
             "category": item.category,
             "quantity": item.quantity,
             "unit_price": round(item.unit_price, 2),
-            "total_price": round(total_p, 2),
+            "total_price": total_p,
             "payment_method": item.payment_method,
             "expense_scope": "ortak" if user_id != "user_1" else item.expense_scope,
             "paid_by": user_id if user_id != "user_1" else (item.paid_by or user_id),
@@ -962,6 +1087,7 @@ def add_expense(item: ExpenseItemCreate, user_id: str = Depends(get_current_user
                 detail="2. Kullanıcı yalnızca Ortak harcama ekleyebilir; şahsi, Vodafone veya Taş Ocağı kaydı ekleyemez.",
             )
         ledger["expenses"].insert(0, new_item)
+        _sync_receipt(ledger, new_item["receipt_id"])
         save_ledger(ledger)
         _reseal_closings(ledger, [new_item["date"]])
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
@@ -999,9 +1125,11 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
                 if payload.unit_price is not None:
                     e["unit_price"] = round(payload.unit_price, 2)
                 if payload.total_price is not None:
-                    e["total_price"] = round(payload.total_price, 2)
+                    e["total_price"] = line_total(1, payload.total_price)
+                    if payload.unit_price is None:  # birim fiyat eski tutarda kalmasın
+                        e["unit_price"] = round(payload.total_price / float(e.get("quantity") or 1), 2)
                 elif payload.quantity is not None or payload.unit_price is not None:
-                    e["total_price"] = round(float(e.get("quantity", 1)) * float(e.get("unit_price", 0)), 2)
+                    e["total_price"] = _require_total(float(e.get("quantity") or 1), float(e.get("unit_price") or 0))
                 if payload.payment_method is not None:
                     e["payment_method"] = payload.payment_method
                 if payload.expense_scope is not None:
@@ -1026,6 +1154,9 @@ def update_expense(item_id: str, payload: ExpenseItemUpdate, user_id: str = Depe
                 if enforce_rules:
                     enforce_bill_and_special_rules(e)
                 _sync_receipt(ledger, e.get("receipt_id", ""))
+                for a in ledger.get("aidat_ledger", []):
+                    if a.get("expense_id") == item_id:  # ödenmiş aidat, harcama kaydıyla aynı kalsın
+                        a.update(amount=e.get("total_price", 0), paid_date=e.get("date", ""))
                 save_ledger(ledger)
                 _reseal_closings(ledger, [original_date, e.get("date", "")])
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
@@ -1112,7 +1243,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
             if not clean_item_name:
                 raise HTTPException(status_code=422, detail="Fiş kaleminin adı boş olamaz.")
             clean_category = (it.category or "").strip() or "Diğer"
-            total_p = it.total_price if it.total_price is not None else round(it.quantity * it.unit_price, 2)
+            total_p = _require_total(it.quantity, it.unit_price, it.total_price)
             merch_str = (it.merchant or "").strip() or default_merchant
             exp_obj = {
                 "id": f"exp_{uuid.uuid4().hex[:8]}",
@@ -1124,7 +1255,7 @@ def add_bulk_receipt(payload: BulkReceiptCreate, user_id: str = Depends(get_curr
                 "category": clean_category,
                 "quantity": it.quantity,
                 "unit_price": round(it.unit_price, 2),
-                "total_price": round(total_p, 2),
+                "total_price": total_p,
                 "payment_method": payload.payment_method,
                 "expense_scope": "ortak" if user_id != "user_1" else it.expense_scope,
                 "paid_by": user_id if user_id != "user_1" else (it.paid_by or payer),
@@ -1314,6 +1445,8 @@ def update_bank_deduction(item_id: str, payload: BankDeductionUpdate, user_id: s
 @app.post("/api/credit-cards")
 def add_credit_card(item: CreditCardCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Kredi kartı ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
+    if item.due_date:
+        item.due_date = _require_iso_date(item.due_date, "due_date")
     with ledger_lock():
         ledger = load_ledger()
         rem = round(item.statement_debt - item.paid_amount, 2)
@@ -1340,12 +1473,14 @@ def add_credit_card(item: CreditCardCreate, user_id: str = Depends(get_current_u
 @app.post("/api/credit-cards/{card_id}/pay")
 def pay_credit_card(card_id: str, payment: DebtPaymentInput, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Kredi kartı ödeme yetkisi yalnızca 1. Kullanıcıya aittir.")
+    if payment.date:
+        payment.date = _require_iso_date(payment.date)
     with ledger_lock():
         ledger = load_ledger()
         for card in ledger["credit_cards"]:
             if card.get("id") == card_id:
-                card["paid_amount"] = round(float(card.get("paid_amount", 0)) + payment.amount, 2)
-                card["remaining_debt"] = max(0.0, round(float(card.get("statement_debt", 0)) - card["paid_amount"], 2))
+                card["paid_amount"] = round(float(card.get("paid_amount") or 0) + payment.amount, 2)
+                card["remaining_debt"] = max(0.0, round(float(card.get("statement_debt") or 0) - card["paid_amount"], 2))
                 card.setdefault("payments", []).insert(0, {
                     "date": payment.date or datetime.now().strftime("%Y-%m-%d"),
                     "amount": round(payment.amount, 2),
@@ -1368,7 +1503,7 @@ def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = D
         # new_statement bir kayıt alanı değil, yalnızca işlemin niyetidir; karta yazılmasın.
         card = _update_by_id(ledger, "credit_cards", card_id, payload.model_copy(update={"new_statement": None}),
                              "Kredi kartı kaydı bulunamadı.", ("due_date",))
-        card["statement_debt"] = round(float(card.get("statement_debt", 0)), 2)
+        card["statement_debt"] = round(float(card.get("statement_debt") or 0), 2)
         # Kullanıcı "yeni ekstre" dediyse önceki ekstreye ait ödemeler arşive taşınır;
         # kalan borç yalnız yeni ekstrenin ödemeleriyle hesaplanır. Arşiv tutarı kasadan
         # düşmeye devam eder (cüzdan değişmez). İşaret yoksa (ör. tutar düzeltmesi) ödemelere dokunulmaz.
@@ -1389,7 +1524,7 @@ def update_credit_card(card_id: str, payload: CreditCardUpdate, user_id: str = D
             })
             card["paid_amount"] = 0.0
             card["payments"] = []
-        card["remaining_debt"] = max(0.0, round(card["statement_debt"] - float(card.get("paid_amount", 0)), 2))
+        card["remaining_debt"] = max(0.0, round(card["statement_debt"] - float(card.get("paid_amount") or 0), 2))
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": card, "summary": summary}
@@ -1421,9 +1556,28 @@ def delete_credit_card(card_id: str, user_id: str = Depends(get_current_user_id)
 @app.post("/api/hand-debts")
 def add_hand_debt(item: HandDebtCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Elden borç ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
+    item.borrow_date = _require_iso_date(item.borrow_date, "borrow_date")
+    if item.due_date:
+        item.due_date = _require_iso_date(item.due_date, "due_date")
     with ledger_lock():
         ledger = load_ledger()
         rem = max(0.0, round(item.borrowed_amount - item.paid_amount, 4))
+        payments: List[Dict[str, Any]] = []
+        if item.paid_amount > 0 and item.asset_type != "TRY":
+            # Cüzdan altın/döviz ödemesini ödeme kaydının TL karşılığından düşer.
+            rate = get_asset_rate(item.asset_type, ledger.get("settings", {}).get("gold_prices", {}) or {})
+            if rate is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Bu altın/döviz için kur girilmemiş. Ödenmiş kısmı kaydetmek için önce kuru girin.",
+                )
+            payments.append({
+                "date": item.borrow_date,
+                "amount": round(item.paid_amount, 4),
+                "notes": "Kayıt sırasında ödenmiş",
+                "tl_amount": round(item.paid_amount * rate, 2),
+                "unit_rate_tl": round(rate, 4),
+            })
         new_hd = {
             "id": f"hd_{uuid.uuid4().hex[:8]}",
             "user_id": user_id,
@@ -1437,7 +1591,7 @@ def add_hand_debt(item: HandDebtCreate, user_id: str = Depends(get_current_user_
             "borrow_date": item.borrow_date,
             "due_date": item.due_date,
             "notes": item.notes,
-            "payments": [],
+            "payments": payments,
             "created_at": datetime.now().isoformat(),
         }
         ledger["hand_debts"].insert(0, new_hd)
@@ -1449,6 +1603,8 @@ def add_hand_debt(item: HandDebtCreate, user_id: str = Depends(get_current_user_
 @app.post("/api/hand-debts/{debt_id}/pay")
 def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Elden borç ödeme yetkisi yalnızca 1. Kullanıcıya aittir.")
+    if payment.date:
+        payment.date = _require_iso_date(payment.date)
     with ledger_lock():
         ledger = load_ledger()
         for hd in ledger["hand_debts"]:
@@ -1479,8 +1635,8 @@ def pay_hand_debt(debt_id: str, payment: DebtPaymentInput, user_id: str = Depend
                         )
                     payment_entry["tl_amount"] = round(float(payment.amount) * unit_rate, 2)
                     payment_entry["unit_rate_tl"] = round(unit_rate, 4)
-                hd["paid_amount"] = round(float(hd.get("paid_amount", 0)) + payment.amount, 4)
-                hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount", 0)) - hd["paid_amount"], 4))
+                hd["paid_amount"] = round(float(hd.get("paid_amount") or 0) + payment.amount, 4)
+                hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount") or 0) - hd["paid_amount"], 4))
                 hd.setdefault("payments", []).insert(0, payment_entry)
                 save_ledger(ledger)
                 _, summary = compute_summary(ledger, viewer_user_id=user_id)
@@ -1494,7 +1650,7 @@ def update_hand_debt(debt_id: str, payload: HandDebtUpdate, user_id: str = Depen
     with ledger_lock():
         ledger = load_ledger()
         hd = _update_by_id(ledger, "hand_debts", debt_id, payload, "Elden borç kaydı bulunamadı.", ("borrow_date", "due_date"))
-        hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount", 0)) - float(hd.get("paid_amount", 0)), 4))
+        hd["remaining_amount"] = max(0.0, round(float(hd.get("borrowed_amount") or 0) - float(hd.get("paid_amount") or 0), 4))
         save_ledger(ledger)
         _, summary = compute_summary(ledger, viewer_user_id=user_id)
     return {"status": "ok", "item": hd, "summary": summary}
@@ -1597,14 +1753,14 @@ def get_live_gold_prices(user_id: str = Depends(get_current_user_id)):
         raise HTTPException(status_code=502, detail=f"Canlı piyasa kurları alınamadı: {exc}")
 
 
-class GoalCreate(BaseModel):
+class GoalCreate(ApiInput):
     title: str
     target_amount: float
     current_amount: float = 0.0
     target_date: str = ""
 
 
-class GoalUpdate(BaseModel):
+class GoalUpdate(ApiInput):
     title: Optional[str] = None
     target_amount: Optional[float] = None
     current_amount: Optional[float] = None
@@ -1649,7 +1805,7 @@ def update_goal(goal_id: str, payload: GoalUpdate, user_id: str = Depends(get_cu
         if payload.current_amount is not None and payload.current_amount >= 0:
             target["current_amount"] = round(payload.current_amount, 2)
         if payload.add_amount is not None:
-            target["current_amount"] = round(max(0.0, float(target.get("current_amount", 0.0)) + payload.add_amount), 2)
+            target["current_amount"] = round(max(0.0, float(target.get("current_amount") or 0) + payload.add_amount), 2)
         if payload.target_date is not None:
             target["target_date"] = payload.target_date.strip()
         save_ledger(ledger)
@@ -1753,7 +1909,7 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
                 "category": item.category,
                 "quantity": item.quantity,
                 "unit_price": round(item.unit_price, 2),
-                "total_price": round(item.total_price if item.total_price is not None else item.quantity * item.unit_price, 2),
+                "total_price": round(amount, 2),
                 "payment_method": item.payment_method,
                 "expense_scope": item.expense_scope,
                 "paid_by": item.paid_by or user_id,
@@ -1807,6 +1963,30 @@ def apply_recurring(rec_id: str, payload: RecurringApply, user_id: str = Depends
 
 # --- Aidat & Settlements ---
 
+def _aidat_expense(item_name: str, amount: float, date_str: str, user_id: str, notes: str) -> Dict[str, Any]:
+    """Ödenen aidatın harcama kaydı (nakit, ortak, kapsamı kilitli)."""
+    return {
+        "id": f"exp_{uuid.uuid4().hex[:8]}",
+        "receipt_id": "",
+        "date": date_str,
+        "merchant": "Bina Yönetimi (Aidat)",
+        "merchant_tag": "#AİDAT",
+        "item_name": item_name,
+        "category": "Fatura",
+        "quantity": 1.0,
+        "unit_price": round(amount, 2),
+        "total_price": round(amount, 2),
+        "payment_method": "Nakit / Banka Hesabı",
+        "expense_scope": "ortak",
+        "paid_by": user_id,
+        "bill_subtype": "ev_ortak",
+        "lock_scope": True,
+        "is_bag": False,
+        "notes": notes,
+        "created_at": datetime.now().isoformat(),
+    }
+
+
 @app.post("/api/aidat")
 def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "Aidat ekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
@@ -1816,30 +1996,12 @@ def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_i
         m_label = f"{format_month_label(item.month_key)} Bina Aidatı"
         aidat_id = f"aidat_{uuid.uuid4().hex[:8]}"
         expense_id = ""
+        p_date = ""
 
         if item.status == "paid":
-            p_date = item.paid_date or datetime.now().strftime("%Y-%m-%d")
-            expense_id = f"exp_{uuid.uuid4().hex[:8]}"
-            exp_obj = {
-                "id": expense_id,
-                "receipt_id": "",
-                "date": p_date,
-                "merchant": "Bina Yönetimi (Aidat)",
-                "merchant_tag": "#AİDAT",
-                "item_name": m_label,
-                "category": "Fatura",
-                "quantity": 1.0,
-                "unit_price": round(item.amount, 2),
-                "total_price": round(item.amount, 2),
-                "payment_method": "Nakit / Banka Hesabı",
-                "expense_scope": "ortak",
-                "paid_by": user_id,
-                "bill_subtype": "ev_ortak",
-                "lock_scope": True,
-                "is_bag": False,
-                "notes": item.notes or "Aylık Bina Aidatı (Ortak Ev)",
-                "created_at": datetime.now().isoformat(),
-            }
+            p_date = _require_iso_date(item.paid_date, "paid_date") if item.paid_date else datetime.now().strftime("%Y-%m-%d")
+            exp_obj = _aidat_expense(m_label, item.amount, p_date, user_id, item.notes or "Aylık Bina Aidatı (Ortak Ev)")
+            expense_id = exp_obj["id"]
             ledger["expenses"].insert(0, exp_obj)
 
         new_aidat = {
@@ -1850,7 +2012,7 @@ def add_aidat_month(item: AidatCreate, user_id: str = Depends(get_current_user_i
             "status": item.status,
             "expense_scope": "ortak",
             "lock_scope": True,
-            "paid_date": item.paid_date if item.status == "paid" else "",
+            "paid_date": p_date,
             "expense_id": expense_id,
             "notes": item.notes,
             "created_at": datetime.now().isoformat(),
@@ -1876,28 +2038,11 @@ def mark_aidat_paid(aidat_id: str, user_id: str = Depends(get_current_user_id)):
                 today_str = datetime.now().strftime("%Y-%m-%d")
                 a["status"] = "paid"
                 a["paid_date"] = today_str
-                expense_id = f"exp_{uuid.uuid4().hex[:8]}"
-                a["expense_id"] = expense_id
-                exp_obj = {
-                    "id": expense_id,
-                    "receipt_id": "",
-                    "date": today_str,
-                    "merchant": "Bina Yönetimi (Aidat)",
-                    "merchant_tag": "#AİDAT",
-                    "item_name": f"{a.get('month_label', 'Bina Aidatı')} Ödemesi",
-                    "category": "Fatura",
-                    "quantity": 1.0,
-                    "unit_price": round(float(a.get("amount", 500.0)), 2),
-                    "total_price": round(float(a.get("amount", 500.0)), 2),
-                    "payment_method": "Nakit / Banka Hesabı",
-                    "expense_scope": "ortak",
-                    "paid_by": user_id,
-                    "bill_subtype": "ev_ortak",
-                    "lock_scope": True,
-                    "is_bag": False,
-                    "notes": a.get("notes", "Bina Aidatı Ödemesi"),
-                    "created_at": datetime.now().isoformat(),
-                }
+                exp_obj = _aidat_expense(
+                    f"{a.get('month_label', 'Bina Aidatı')} Ödemesi", float(a.get("amount", 500.0)), today_str,
+                    user_id, a.get("notes", "Bina Aidatı Ödemesi"),
+                )
+                a["expense_id"] = exp_obj["id"]
                 ledger["expenses"].insert(0, exp_obj)
                 save_ledger(ledger)
                 _reseal_closings(ledger, [today_str])
@@ -1912,7 +2057,7 @@ def update_aidat(aidat_id: str, payload: AidatUpdate, user_id: str = Depends(get
     with ledger_lock():
         ledger = load_ledger()
         a = _update_by_id(ledger, "aidat_ledger", aidat_id, payload, "Aidat kaydı bulunamadı.", ())
-        a["amount"] = round(float(a.get("amount", 0)), 2)
+        a["amount"] = round(float(a.get("amount") or 0), 2)
         touched_dates: List[str] = []
         if a.get("expense_id") and payload.amount is not None:  # ödenmiş aidatın harcama kaydı da güncellensin
             for e in ledger.get("expenses", []):
@@ -2068,7 +2213,8 @@ def add_custom_entry(entry: CustomEntryCreate, user_id: str = Depends(get_curren
         }
         ledger.setdefault("custom_entries", []).insert(0, new_entry)
         save_ledger(ledger)
-    return {"status": "ok", "item": new_entry, "ledger": ledger}
+        safe_ledger, _ = compute_summary(ledger, viewer_user_id=user_id)
+    return {"status": "ok", "item": new_entry, "ledger": safe_ledger}
 
 
 @app.delete("/api/custom-entries/{entry_id}")
@@ -2078,7 +2224,8 @@ def delete_custom_entry(entry_id: str, user_id: str = Depends(get_current_user_i
         ledger = load_ledger()
         _remove_by_id(ledger, "custom_entries", entry_id, "Kayıt bulunamadı.")
         save_ledger(ledger)
-    return {"status": "ok", "ledger": ledger}
+        safe_ledger, _ = compute_summary(ledger, viewer_user_id=user_id)
+    return {"status": "ok", "ledger": safe_ledger}
 
 
 # --- PDF / Receipt Parser ---
@@ -2169,11 +2316,34 @@ def _run_git(args: List[str], timeout: int = 30) -> subprocess.CompletedProcess:
     return proc
 
 
+def _github_repo_is_public(repo: str) -> bool:
+    """Depo anahtarsız görülebiliyorsa herkese açıktır. Emin olunamazsa hata verir (yedek gönderilmez)."""
+    try:
+        _fetch_github_json(f"https://api.github.com/repos/{repo}", None)
+        return True
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise RuntimeError(f"depo görünürlüğü doğrulanamadı (HTTP {exc.code})") from exc
+
+
 @app.post("/api/github-sync")
 def sync_to_github(user_id: str = Depends(get_current_user_id)):
     _require_user_1(user_id, "GitHub yedekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
     with _GIT_SYNC_LOCK:
         try:
+            branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], timeout=10).stdout.strip()
+            if branch != "main":
+                # `push origin main` başka daldaki kaydı göndermez; yedek alınmış gibi görünürdü.
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Yedek alınmadı: sunucu deposu 'main' yerine '{branch}' dalında.",
+                )
+            if _github_repo_is_public(_detect_github_repo()):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Yedek alınmadı: GitHub deposu herkese açık; defter ve PIN bilgileri yayımlanırdı.",
+                )
             with ledger_lock():
                 paths: List[str] = []
                 if DATA_FILE.exists():
@@ -2221,6 +2391,8 @@ def sync_to_github(user_id: str = Depends(get_current_user_id)):
                 }
 
             return {"status": "ok", "message": "Sunucu GitHub'daki son değişikliklerle güncellendi; gönderilecek yeni kayıt yok."}
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"GitHub senkronizasyon hatası: {exc}")
 

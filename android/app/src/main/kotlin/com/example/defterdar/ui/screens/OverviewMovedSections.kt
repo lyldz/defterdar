@@ -51,6 +51,8 @@ import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.components.RecurringCard
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.parseOptionalMoney
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -439,10 +441,12 @@ private fun GoalsSectionCard(
             },
             confirmButton = {
                 Button(
-                    enabled = !saving && title.isNotBlank() && (targetStr.replace(",", ".").toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = !saving && title.isNotBlank() && (parseMoney(targetStr) ?: 0.0) > 0.0 &&
+                        (parseOptionalMoney(currentStr) ?: -1.0) >= 0.0,
                     onClick = {
-                        val tAmt = targetStr.replace(",", ".").toDoubleOrNull() ?: return@Button
-                        val cAmt = currentStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        val tAmt = parseMoney(targetStr) ?: return@Button
+                        val cAmt = parseOptionalMoney(currentStr) ?: return@Button
+                        if (saving) return@Button
                         saving = true
                         scope.launch {
                             val ok = onCreateGoal(title.trim(), tAmt, cAmt, targetDate.trim())
@@ -478,9 +482,10 @@ private fun GoalsSectionCard(
             },
             confirmButton = {
                 Button(
-                    enabled = !saving && (addStr.replace(",", ".").toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = !saving && (parseMoney(addStr) ?: 0.0) > 0.0,
                     onClick = {
-                        val amt = addStr.replace(",", ".").toDoubleOrNull() ?: return@Button
+                        val amt = parseMoney(addStr) ?: return@Button
+                        if (saving) return@Button
                         saving = true
                         scope.launch {
                             val ok = onAddGoalProgress(activeGoal.id, amt)

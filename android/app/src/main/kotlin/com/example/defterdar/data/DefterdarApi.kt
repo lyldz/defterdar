@@ -299,6 +299,8 @@ object DefterdarApi {
         CookieHandler.setDefault(it)
     }
 
+    private val requestIds = RequestIds()
+
     private fun request(
         method: String,
         path: String,
@@ -306,10 +308,12 @@ object DefterdarApi {
         readTimeoutMs: Int = 25000
     ): Pair<Int, String> {
         val url = URL("$baseUrl$path")
+        val writeKey = if (method == "POST" || method == "PUT") "$currentUserId $method $path $body" else null
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 8000
             readTimeout = readTimeoutMs
+            if (writeKey != null) setRequestProperty("X-Request-Id", requestIds.idFor(writeKey))
             setRequestProperty("Accept", "application/json")
             if (body != null) {
                 doOutput = true
@@ -323,6 +327,7 @@ object DefterdarApi {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            if (writeKey != null) requestIds.answered(writeKey)
             code to text
         } finally {
             conn.disconnect()
@@ -387,6 +392,7 @@ object DefterdarApi {
                 // Sunucuya ulaşıldı ama yanıt okunamadı: bu çevrimdışı değil, ayrı bir hata.
                 return@withContext Result.failure(LedgerParseException(e))
             }
+            currentUserId = snapshot.viewerUserId
             if (cycleStart.isNullOrBlank()) {
                 lastRawLedgerJson = text
             }
@@ -597,7 +603,7 @@ object DefterdarApi {
                     date = t.optString("date", ""),
                     merchant = t.optString("merchant", "Taş Ocağı"),
                     paymentMethod = t.optString("payment_method", "Kredi Kartı"),
-                    totalPrice = t.optDouble("total_price", 0.0)
+                    totalPrice = t.optDouble("amount", 0.0)
                 )
             }
 
@@ -612,9 +618,9 @@ object DefterdarApi {
                 billsByMonth.add(
                     MonthlyBillGroup(
                         monthKey = ym,
-                        monthLabel = b.optString("label", ym),
-                        evTotal = b.optDouble("ev_total", 0.0),
-                        vodafoneTotal = b.optDouble("vodafone_total", 0.0),
+                        monthLabel = b.optString("month_label", ym),
+                        evTotal = b.optDouble("ev_ortak_total", 0.0),
+                        vodafoneTotal = b.optDouble("vodafone_sahsi_total", 0.0),
                         items = billItems
                     )
                 )
@@ -686,8 +692,6 @@ object DefterdarApi {
             }
 
             val viewerUid = s.optString("viewer_user_id", "user_1").ifBlank { "user_1" }
-            currentUserId = viewerUid
-
             return LedgerSnapshot(
                 cycleStart = s.optString("cycle_start", ""),
                 cycleEnd = s.optString("cycle_end", ""),
@@ -727,7 +731,7 @@ object DefterdarApi {
                 cumhuriyet = gp.optDouble("cumhuriyet", 41500.0),
                 usd = gp.optDouble("usd", 50.63),
                 eur = gp.optDouble("eur", 55.50),
-                goldUpdatedAt = gp.optString("updated_at", ""),
+                goldUpdatedAt = gp.optString("last_updated", "").take(16).replace('T', ' '),
                 groups = groups,
                 expenses = expenses,
                 aidatList = aidatList,
@@ -854,6 +858,7 @@ object DefterdarApi {
         } catch (_: Exception) { false }
     }
 
+    /** İstek kimliği göndermez: yanıtı kaybolan kaydı X-Request-Id tanır, gövde her denemede aynı kalır. */
     suspend fun addExpense(
         date: String,
         merchant: String,
@@ -868,7 +873,7 @@ object DefterdarApi {
         paidBy: String? = null
     ): Boolean = addExpenseWithResult(
         date, merchant, itemName, category, amount, scope,
-        paymentMethod, isTasOcagi, notes, cardId, paidBy = paidBy
+        paymentMethod, isTasOcagi, notes, cardId, clientRequestId = "", paidBy = paidBy
     ) is ExpenseAddResult.Saved
 
     suspend fun addExpenseWithResult(
@@ -899,7 +904,7 @@ object DefterdarApi {
                 .put("is_tas_ocagi", isTasOcagi)
                 .put("notes", notes)
                 .put("card_id", cardId)
-                .put("client_request_id", clientRequestId)
+            if (clientRequestId.isNotBlank()) body.put("client_request_id", clientRequestId)
             if (!paidBy.isNullOrBlank()) {
                 body.put("paid_by", paidBy)
             }
@@ -907,7 +912,8 @@ object DefterdarApi {
             val message = extractErrorDetail(code, response, "Harcama kaydedilemedi (HTTP $code).")
             when {
                 code in 200..299 -> ExpenseAddResult.Saved
-                code == 408 || code == 425 || code == 429 || code in 500..599 ->
+                // 401: oturum düşmüş; harcama reddedilmedi, PIN girilince yeniden gönderilir.
+                code == 401 || code == 408 || code == 425 || code == 429 || code in 500..599 ->
                     ExpenseAddResult.Retryable(message)
                 else -> ExpenseAddResult.Rejected(message)
             }

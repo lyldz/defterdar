@@ -80,6 +80,20 @@ data class DefterdarUiState(
         get() = updateStatus.phase == UpdatePhase.CHECKING
 }
 
+/** Başka kullanıcı giriş yaptıysa önceki kullanıcının ekrandaki verisini bırakmaz. */
+internal fun stateForUser(state: DefterdarUiState, userId: String): DefterdarUiState =
+    if (state.snapshot.viewerUserId == userId) state
+    else state.copy(
+        snapshot = LedgerSnapshot(viewerUserId = userId),
+        selectedCycleStart = null,
+        privacyInitialized = false,
+        isOfflinePreview = false,
+        offlineCachedAtMs = 0L,
+        pendingOutboxCount = 0,
+        rejectedOutboxCount = 0,
+        rejectedOutboxMessage = null
+    )
+
 class DefterdarViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(DefterdarUiState())
@@ -187,7 +201,9 @@ class DefterdarViewModel : ViewModel() {
     }
 
     fun onUnlockSuccess() {
-        _uiState.update { it.copy(isUnlocked = true, errorMessage = null) }
+        val userId = DefterdarApi.currentUserId
+        if (_uiState.value.snapshot.viewerUserId != userId) selectionMadeInCycle = null
+        _uiState.update { stateForUser(it, userId).copy(isUnlocked = true, errorMessage = null) }
         refreshLedger()
         checkForUpdates(force = false)
     }
@@ -547,7 +563,7 @@ class DefterdarViewModel : ViewModel() {
                 )
             }
             val ctxBefore = appContext
-            if (ctxBefore != null && _uiState.value.pendingOutboxCount > 0) {
+            if (ctxBefore != null) {
                 val result = OfflineOutbox.flush(ctxBefore)
                 val warning = OfflineOutbox.consumeCorruptWarning(ctxBefore)
                 val rejectionMessage = result.rejectionMessage ?: OfflineOutbox.rejectedMessage(ctxBefore)
@@ -572,11 +588,12 @@ class DefterdarViewModel : ViewModel() {
                 if (ctx != null && snap.showMorningClosingBanner && snap.previousClosing != null) {
                     val prev = snap.previousClosing
                     val cur = snap.settings.currency
+                    val hide = _uiState.value.let { if (it.privacyInitialized) it.privacyMode else snap.settings.privacyModeDefault }
                     NotificationHelper.maybeShowCycleClosingNotification(
                         context = ctx,
                         cycleLabel = prev.cycleLabel,
-                        totalText = formatMoney(prev.cycleTotal, false, cur),
-                        ortakHalfText = "${formatMoney(SettlementBalance.amount(prev.settlementNet), false, cur)} (${SettlementBalance.directionLabel(prev.settlementNet, snap.user1Name, snap.user2Name)})"
+                        totalText = formatMoney(prev.cycleTotal, hide, cur),
+                        ortakHalfText = "${formatMoney(SettlementBalance.amount(prev.settlementNet), hide, cur)} (${SettlementBalance.directionLabel(prev.settlementNet, snap.user1Name, snap.user2Name)})"
                     )
                 }
                 var effectivePrivacy = _uiState.value.privacyMode
@@ -632,6 +649,7 @@ class DefterdarViewModel : ViewModel() {
                         }
                     } else {
                         val cached = appContext?.let { LedgerCache.load(it) }
+                            ?.takeIf { it.snapshot.viewerUserId == DefterdarApi.currentUserId }
                         if (cached != null) {
                             _uiState.update { st ->
                                 st.copy(
