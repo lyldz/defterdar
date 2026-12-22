@@ -2,7 +2,6 @@ package com.example.defterdar.ui.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,7 +36,6 @@ import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.ExpenseItem
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.CategoryBadge
-import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.computeExpenseFilterSummary
 import com.example.defterdar.ui.formatExpenseFilterSummary
@@ -51,7 +49,6 @@ import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
 import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
-import com.example.defterdar.ui.theme.moneyStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date

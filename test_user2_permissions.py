@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 from fastapi import HTTPException, Response, UploadFile
 
-import accounting
 import app as defterdar_app
 import storage
 from PIL import Image

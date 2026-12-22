@@ -11,7 +11,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
-![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v101.18-1F2A44)
+![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v101.26-1F2A44)
 
 </div>
 
@@ -142,8 +142,8 @@ sudo apt install tesseract-ocr tesseract-ocr-tur
 ```
 
 ```bash
-gh repo clone lyldz/defterdar-app
-cd defterdar-app
+gh repo clone lyldz/defterdar
+cd defterdar
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8765
@@ -244,7 +244,7 @@ python3 tests/e2e_api_stress.py http://127.0.0.1:8799 <test-pin>
 
 ### Yayınlama
 
-`.github/workflows/android.yml`, `main` dalına push, `v*` etiketi veya elle tetikleme ile testleri çalıştırır. İmza sırları tanımlıysa imzalı release APK derler ve `v*` etiketinde GitHub Release yayınlar; tanımlı değilse yalnızca debug APK derler, Release yayınlamaz. `.github/workflows/e2e.yml` ise API stres testini ve emülatör arayüz testini çalıştırır.
+`.github/workflows/android.yml`, `main` dalına push, `v*` etiketi veya elle tetikleme ile testleri çalıştırır. İmza sırları tanımlıysa imzalı release APK derler ve `v*` etiketinde GitHub Release yayınlar; tanımlı değilse yalnızca debug APK derler, Release yayınlamaz. `.github/workflows/android-e2e.yml` ise API stres testini ve emülatör arayüz testini çalıştırır.
 
 ## Lisans
 

@@ -55,7 +55,6 @@ data class DefterdarUiState(
     val activeTab: DefterdarTab = DefterdarTab.OVERVIEW,
     val transactionsSubTab: Int = 0, // 0=Giderler, 1=Analiz
     val paymentsSubTab: Int = 0, // 0=Faturalar, 1=Borçlar
-    val moreSubTab: Int = 0, // 0=Planlama, 1=Raporlar, 2=Ayarlar
     val isAddSheetOpen: Boolean = false,
     val selectedCycleStart: String? = null,
     val initialExpenseScopeFilter: String = "",
@@ -476,10 +475,6 @@ class DefterdarViewModel : ViewModel() {
 
     fun selectPaymentsSubTab(subTab: Int) {
         _uiState.update { it.copy(activeTab = DefterdarTab.PAYMENTS, paymentsSubTab = subTab.coerceIn(0, 1)) }
-    }
-
-    fun selectMoreSubTab(subTab: Int) {
-        _uiState.update { it.copy(activeTab = DefterdarTab.MORE, moreSubTab = subTab.coerceIn(0, 2)) }
     }
 
     fun openExpensesWithScope(scope: String) {

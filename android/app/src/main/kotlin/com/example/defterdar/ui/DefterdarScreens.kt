@@ -78,9 +78,6 @@ import com.example.defterdar.update.UpdatePhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 internal suspend fun repeatCycleCheckWhileStarted(lifecycle: Lifecycle, check: () -> Unit) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

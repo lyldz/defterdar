@@ -64,7 +64,6 @@ import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private data class PayTarget(
     val id: String,

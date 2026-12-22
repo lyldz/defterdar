@@ -37,7 +37,6 @@ object DefterdarSurface {
     val DividerThickness = 1.dp
     val FlatElevation = 0.dp
     val FabElevation = 6.dp
-    val SheetElevation = 8.dp
     val MinTouchTarget = 48.dp
 }
 

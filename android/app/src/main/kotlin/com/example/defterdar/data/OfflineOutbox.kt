@@ -233,8 +233,6 @@ internal class OutboxStore(
         return w
     }
 
-    fun peekCorruptWarning(): String? = corruptWarning
-
     companion object {
         const val FILE_NAME = "defterdar_outbox.json"
         const val CORRUPT_PREFIX = "defterdar_outbox.corrupt."
