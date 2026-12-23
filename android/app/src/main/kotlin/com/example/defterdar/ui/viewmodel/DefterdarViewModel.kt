@@ -95,6 +95,10 @@ internal fun stateForUser(state: DefterdarUiState, userId: String): DefterdarUiS
         rejectedOutboxMessage = null
     )
 
+/** Önbellek yalnız aynı kullanıcıya ve güncel döneme aittir; başka dönem seçiliyken gösterilmez. */
+internal fun isCacheUsable(cached: LedgerSnapshot, userId: String, requestedCycleStart: String?): Boolean =
+    cached.viewerUserId == userId && (requestedCycleStart.isNullOrBlank() || cached.cycleStart == requestedCycleStart)
+
 class DefterdarViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(DefterdarUiState())
@@ -661,11 +665,7 @@ class DefterdarViewModel : ViewModel() {
                         }
                     } else {
                         val cached = appContext?.let { LedgerCache.load(it) }
-                            ?.takeIf {
-                                it.snapshot.viewerUserId == DefterdarApi.currentUserId &&
-                                    // Önbellek yalnız güncel döneme ait: başka dönem seçiliyken gösterme
-                                    (cycleStart.isNullOrBlank() || it.snapshot.cycleStart == cycleStart)
-                            }
+                            ?.takeIf { isCacheUsable(it.snapshot, DefterdarApi.currentUserId, cycleStart) }
                         if (cached != null) {
                             _uiState.update { st ->
                                 st.copy(

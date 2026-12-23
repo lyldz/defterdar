@@ -88,7 +88,6 @@ fun SettingsScreen(
     var sessionDaysStr by remember(initial) { mutableStateOf(initial.sessionMaxAgeDays.toString()) }
     var cycleDayStr by remember(initial) { mutableStateOf(initial.cycleStartDay.toString()) }
     var ocrEdgeStr by remember(initial) { mutableStateOf(initial.ocrTargetShortEdge.toString()) }
-    var toastMsStr by remember(initial) { mutableStateOf(initial.toastDurationMs.toString()) }
     var newCategoryName by remember { mutableStateOf("") }
     var newCategoryGroup by remember { mutableStateOf("expenses") }
     var showResetDialog by remember { mutableStateOf(false) }
@@ -380,15 +379,6 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = toastMsStr,
-                        onValueChange = { toastMsStr = it },
-                        label = { Text("Bildirim (ms)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
         }
@@ -410,15 +400,15 @@ fun SettingsScreen(
                             Toast.makeText(context, "Başlangıç bakiyesi veya aidat tutarı geçersiz.", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        val invalidField = listOf(
+                        val invalidInputs = listOf(
                             Triple("Otomatik kilit (1-60 dk)", autoLockStr, 1..60),
                             Triple("Oturum süresi (1-30 gün)", sessionDaysStr, 1..30),
                             Triple("Dönem başlangıç günü (1-31)", cycleDayStr, 1..31),
-                            Triple("OCR kenar (600-1600 px)", ocrEdgeStr, 600..1600),
-                            Triple("Bildirim süresi (1500-8000 ms)", toastMsStr, 1500..8000)
-                        ).firstOrNull { (_, value, range) -> value.trim().toIntOrNull()?.let { it in range } != true }
+                            Triple("OCR kenar (600-1600 px)", ocrEdgeStr, 600..1600)
+                        )
+                        val invalidField = firstInvalidNumber(invalidInputs)
                         if (invalidField != null) {
-                            Toast.makeText(context, "${invalidField.first} geçersiz.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "$invalidField geçersiz.", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         DefterdarApi.baseUrl = validUrl
@@ -429,8 +419,7 @@ fun SettingsScreen(
                             autoLockMinutes = autoLockStr.trim().toInt(),
                             sessionMaxAgeDays = sessionDaysStr.trim().toInt(),
                             cycleStartDay = cycleDayStr.trim().toInt(),
-                            ocrTargetShortEdge = ocrEdgeStr.trim().toInt(),
-                            toastDurationMs = toastMsStr.trim().toInt()
+                            ocrTargetShortEdge = ocrEdgeStr.trim().toInt()
                         )
                         onSave(updated)
                     },
@@ -452,7 +441,6 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = newCategoryGroup == "expenses", onClick = { newCategoryGroup = "expenses" }, label = { Text("Harcama") })
                     FilterChip(selected = newCategoryGroup == "incomes", onClick = { newCategoryGroup = "incomes" }, label = { Text("Gelir") })
-                    FilterChip(selected = newCategoryGroup == "hand_debt_subtabs", onClick = { newCategoryGroup = "hand_debt_subtabs" }, label = { Text("Borç Sekmesi") })
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -988,3 +976,7 @@ private fun CleanToggleRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+/** Aralık dışı ya da sayı olmayan ilk ayar alanının adı; hepsi geçerliyse null. */
+internal fun firstInvalidNumber(fields: List<Triple<String, String, IntRange>>): String? =
+    fields.firstOrNull { (_, value, range) -> value.trim().toIntOrNull()?.let { it in range } != true }?.first

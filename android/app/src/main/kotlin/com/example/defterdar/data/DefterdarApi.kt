@@ -149,7 +149,6 @@ data class AppSettings(
     val ocrAutoRotate: Boolean = true,
     val ocrTargetShortEdge: Int = 950,
     val defaultChartRange: String = "daily",
-    val toastDurationMs: Int = 3800,
     val confirmBeforeDelete: Boolean = true
 )
 
@@ -234,7 +233,6 @@ data class LedgerSnapshot(
     val expenseCategories: List<String> = emptyList(),
     val incomeCategories: List<String> = emptyList(),
     val deductionCategories: List<String> = emptyList(),
-    val handDebtSubtabs: List<String> = emptyList(),
     val settings: AppSettings = AppSettings(),
     /** Seçili dönemin gün gün harcama toplamı (artan tarih). */
     val dailyTotals: List<Pair<String, Double>> = emptyList(),
@@ -444,7 +442,6 @@ object DefterdarApi {
                 ocrAutoRotate = stObj.optBoolean("ocr_auto_rotate", true),
                 ocrTargetShortEdge = stObj.optInt("ocr_target_short_edge", 950),
                 defaultChartRange = stObj.optString("default_chart_range", "daily"),
-                toastDurationMs = stObj.optInt("toast_duration_ms", 3800),
                 confirmBeforeDelete = stObj.optBoolean("confirm_before_delete", true)
             )
             val cats = l.getJSONObject("categories")
@@ -659,10 +656,6 @@ object DefterdarApi {
             val dedCats = (cats.optJSONArray("bank_deductions") ?: JSONArray()).let { arr ->
                 (0 until arr.length()).map { arr.getString(it) }
             }.ifEmpty { listOf("Ek Hesap (KMH) Kesintisi", "Banka Masrafı", "BES / Sigorta", "Diğer Kesinti") }
-            val hdSubtabs = (cats.optJSONArray("hand_debt_subtabs") ?: JSONArray()).let { arr ->
-                (0 until arr.length()).map { arr.getString(it) }
-            }.ifEmpty { listOf("Altın Borcu", "Elden Nakit / Döviz") }
-
             val hiddenCats = (cats.optJSONArray("hidden_categories") ?: JSONArray()).let { a ->
                 (0 until a.length()).mapNotNull { a.optString(it).takeIf { v -> v.isNotBlank() } }
             }
@@ -760,7 +753,6 @@ object DefterdarApi {
                 expenseCategories = expCats,
                 incomeCategories = incCats,
                 deductionCategories = dedCats,
-                handDebtSubtabs = hdSubtabs,
                 settings = parsedSettings,
                 dailyTotals = (s.optJSONObject("by_date") ?: JSONObject()).let { o ->
                     val cs = s.optString("cycle_start", ""); val ce = s.optString("cycle_end", "")
@@ -1278,7 +1270,6 @@ object DefterdarApi {
                 .put("ocr_auto_rotate", s.ocrAutoRotate)
                 .put("ocr_target_short_edge", s.ocrTargetShortEdge.coerceIn(600, 1600))
                 .put("default_chart_range", s.defaultChartRange)
-                .put("toast_duration_ms", s.toastDurationMs.coerceIn(1500, 8000))
                 .put("confirm_before_delete", s.confirmBeforeDelete)
             request("PUT", "/api/auth/settings", body).first in 200..299
         } catch (_: Exception) { false }

@@ -41,6 +41,10 @@ private const val KEY_SERVER_URL = "server_url"
 internal const val KEY_PIN_LENGTH = "pin_length"
 internal const val KEY_USER2_ENABLED = "user2_enabled"
 
+/** PIN yalnız bilinen uzunlukta kendiliğinden gönderilir; iki kullanıcının uzunluğu farklı olabileceği için ✓ beklenir. */
+internal fun shouldAutoSubmitPin(length: Int, savedLength: Int, user2Enabled: Boolean): Boolean =
+    !user2Enabled && length == savedLength
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PinLockScreen(onUnlockSuccess: () -> Unit) {
@@ -123,8 +127,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
         errorMsg = ""
         val next = pin + digit
         pin = next
-        // İki kullanıcının PIN uzunluğu farklı olabilir: o durumda ✓ beklenir
-        if (!prefs.getBoolean(KEY_USER2_ENABLED, false) && next.length == prefs.getInt(KEY_PIN_LENGTH, 0)) {
+        if (shouldAutoSubmitPin(next.length, prefs.getInt(KEY_PIN_LENGTH, 0), prefs.getBoolean(KEY_USER2_ENABLED, false))) {
             attemptLogin(next)
         }
     }

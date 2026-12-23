@@ -411,4 +411,17 @@ class OfflineOutboxTest {
         assertEquals(1, store.flush().sent)
         assertEquals(listOf("ortagin", "sahibin"), sent)
     }
+
+    @Test
+    fun pendingItems_skipsOtherUsersRecords() = runBlocking {
+        val store = OutboxStore(
+            dir = tempFolder.newFolder("outbox_pending"),
+            sender = { ExpenseAddResult.Saved },
+            currentUser = { "user_1" }
+        )
+        store.enqueue(sampleExpense("mine", paidBy = "user_1"))
+        store.enqueue(sampleExpense("theirs", paidBy = "user_2"))
+
+        assertEquals(listOf("mine"), store.pendingItems().map { it.id })
+    }
 }
