@@ -50,6 +50,7 @@ class MainActivity : FragmentActivity() {
     runCatching { UpdateCheckJobService.schedulePeriodic(applicationContext) }
     if (intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_UPDATE, false) == true) {
       openUpdateSignal += 1
+      intent.removeExtra(NotificationHelper.EXTRA_OPEN_UPDATE)
     }
     consumeWidgetIntent(intent)
 
@@ -95,6 +96,7 @@ class MainActivity : FragmentActivity() {
     setIntent(intent)
     if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_UPDATE, false)) {
       openUpdateSignal += 1
+      intent.removeExtra(NotificationHelper.EXTRA_OPEN_UPDATE)
     }
     consumeWidgetIntent(intent)
   }

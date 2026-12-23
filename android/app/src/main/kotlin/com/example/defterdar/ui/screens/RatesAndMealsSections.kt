@@ -177,9 +177,10 @@ fun RatesSection(
                     if (saving) return@Button
                     saving = true
                     scope.launch {
-                        onUpdateGoldPrices(
+                        val ok = onUpdateGoldPrices(
                             r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]
                         )
+                        if (!ok) rateErr = DefterdarApi.errorOr("Kurlar kaydedilemedi. Bağlantıyı kontrol edin.")
                         saving = false
                     }
                 },

@@ -276,6 +276,9 @@ class DefterdarE2ETest {
         shot("01_pin"); layoutAudit("PIN")
         timed("PIN girişi → Özet") {
             pin.forEach { click(it.toString()) }
+            // İlk girişte otomatik gönderim yoktur: ✓ tuşuna basılır
+            val confirm = hasContentDescription("Giriş Yap") and hasClickAction()
+            if (exists(confirm)) rule.onAllNodes(confirm).onFirst().performClick()
             waitFor(navItem("İşlemler"), 30_000, "alt menü")
         }
         val startCount = expensesOnServer().size
@@ -286,7 +289,7 @@ class DefterdarE2ETest {
             nav(t); shot("02_${i}_$t"); layoutAudit(t)
         }
         nav("Özet")
-        assertTrue("Kalan para görünmedi", exists(hasText("Kalan para")))
+        assertTrue("Hesapta kalan görünmedi", exists(hasText("Hesapta kalan", substring = true)))
         assertTrue("Ortak harcama dokunmadan görünmedi", exists(hasText("Ortak harcama")))
         click("Giren / çıkan", substring = true)
         waitText("Giren")

@@ -27,6 +27,8 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
         private const val PREFS_NAME = "defterdar_prefs"
         private const val KEY_WIDGET_BALANCE = "widget_balance_text"
         private const val KEY_WIDGET_CYCLE = "widget_cycle_label"
+        private const val KEY_WIDGET_AMOUNT = "widget_balance_amount"
+        private const val KEY_WIDGET_CURRENCY = "widget_balance_currency"
         const val EXTRA_QUICK_ENTRY_MODE = "extra_quick_entry_mode"
 
         fun saveAndRefresh(context: Context, balance: Double, currency: String, cycleLabel: String, privacyMode: Boolean) {
@@ -36,6 +38,8 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
                     .edit()
                     .putString(KEY_WIDGET_BALANCE, text)
                     .putString(KEY_WIDGET_CYCLE, cycleLabel)
+                    .putString(KEY_WIDGET_AMOUNT, balance.toString())
+                    .putString(KEY_WIDGET_CURRENCY, currency)
                     .apply()
 
                 val mgr = AppWidgetManager.getInstance(context)
@@ -44,6 +48,16 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
                     updateSingleWidget(context, mgr, id)
                 }
             }
+        }
+
+        /** Gizlilik değişince yalnız maskeyi günceller; ekranda eski dönem açık olsa da bakiye değişmez. */
+        fun setPrivacy(context: Context, privacyMode: Boolean) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val balance = prefs.getString(KEY_WIDGET_AMOUNT, null)?.toDoubleOrNull() ?: return
+            saveAndRefresh(
+                context, balance, prefs.getString(KEY_WIDGET_CURRENCY, "TRY") ?: "TRY",
+                prefs.getString(KEY_WIDGET_CYCLE, "") ?: "", privacyMode
+            )
         }
 
         private fun updateSingleWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
@@ -58,18 +72,18 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 300, openAppIntent, flags))
 
             val scanIntent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_QUICK_ENTRY_MODE, 0)
             }
             views.setOnClickPendingIntent(R.id.widget_btn_scan, PendingIntent.getActivity(context, 301, scanIntent, flags))
 
             val addIntent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_QUICK_ENTRY_MODE, 1)
             }
             views.setOnClickPendingIntent(R.id.widget_btn_add, PendingIntent.getActivity(context, 302, addIntent, flags))

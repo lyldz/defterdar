@@ -89,6 +89,7 @@ internal fun stateForUser(state: DefterdarUiState, userId: String): DefterdarUiS
         privacyInitialized = false,
         isOfflinePreview = false,
         offlineCachedAtMs = 0L,
+        initialExpenseScopeFilter = "",
         pendingOutboxCount = 0,
         rejectedOutboxCount = 0,
         rejectedOutboxMessage = null
@@ -468,17 +469,7 @@ class DefterdarViewModel : ViewModel() {
     fun togglePrivacy() {
         val nextPrivacy = !_uiState.value.privacyMode
         _uiState.update { it.copy(privacyMode = nextPrivacy) }
-        val ctx = appContext
-        val snap = _uiState.value.snapshot
-        if (ctx != null) {
-            com.example.defterdar.widget.DefterdarWidgetProvider.saveAndRefresh(
-                context = ctx,
-                balance = snap.walletBalance,
-                currency = snap.settings.currency,
-                cycleLabel = snap.cycleLabel,
-                privacyMode = nextPrivacy
-            )
-        }
+        appContext?.let { com.example.defterdar.widget.DefterdarWidgetProvider.setPrivacy(it, nextPrivacy) }
     }
 
     fun selectTab(tab: DefterdarTab) {
@@ -503,6 +494,14 @@ class DefterdarViewModel : ViewModel() {
         }
     }
 
+    fun consumeExpenseScopeFilter() {
+        _uiState.update { it.copy(initialExpenseScopeFilter = "") }
+    }
+
+    fun consumeEntryMode() {
+        _uiState.update { it.copy(entryModeVersion = 0) }
+    }
+
     fun openAddSheet() {
         _uiState.update { it.copy(isAddSheetOpen = true) }
     }
@@ -511,7 +510,7 @@ class DefterdarViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 isAddSheetOpen = true,
-                initialEntryMode = mode.coerceIn(0, 5),
+                initialEntryMode = mode.coerceIn(0, 7),
                 entryModeVersion = it.entryModeVersion + 1
             )
         }
@@ -563,7 +562,7 @@ class DefterdarViewModel : ViewModel() {
                 )
             }
             val ctxBefore = appContext
-            if (ctxBefore != null) {
+            if (ctxBefore != null) try {
                 val result = OfflineOutbox.flush(ctxBefore)
                 val warning = OfflineOutbox.consumeCorruptWarning(ctxBefore)
                 val rejectionMessage = result.rejectionMessage ?: OfflineOutbox.rejectedMessage(ctxBefore)
@@ -575,6 +574,8 @@ class DefterdarViewModel : ViewModel() {
                         outboxWarning = warning ?: it.outboxWarning
                     )
                 }
+            } catch (e: java.io.IOException) {
+                _uiState.update { it.copy(outboxWarning = "Çevrimdışı kuyruk okunamadı veya yazılamadı.") }
             }
             if (requestId != ledgerRequestId) return@launch
             val res = DefterdarApi.fetchLedger(cycleStart)
@@ -649,7 +650,11 @@ class DefterdarViewModel : ViewModel() {
                         }
                     } else {
                         val cached = appContext?.let { LedgerCache.load(it) }
-                            ?.takeIf { it.snapshot.viewerUserId == DefterdarApi.currentUserId }
+                            ?.takeIf {
+                                it.snapshot.viewerUserId == DefterdarApi.currentUserId &&
+                                    // Önbellek yalnız güncel döneme ait: başka dönem seçiliyken gösterme
+                                    (cycleStart.isNullOrBlank() || it.snapshot.cycleStart == cycleStart)
+                            }
                         if (cached != null) {
                             _uiState.update { st ->
                                 st.copy(

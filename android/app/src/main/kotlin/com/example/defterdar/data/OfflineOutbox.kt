@@ -171,6 +171,10 @@ internal class OutboxStore(
         readListLocked().lastOrNull { it.rejected && isMine(it) && it.rejectionMessage.isNotBlank() }?.rejectionMessage
     }
 
+    suspend fun pendingItems(): List<PendingExpense> = mutex.withLock {
+        readListLocked().filter { !it.rejected && isMine(it) }
+    }
+
     suspend fun rejectedItems(): List<PendingExpense> = mutex.withLock {
         readListLocked().filter { it.rejected }
     }
@@ -281,6 +285,10 @@ object OfflineOutbox {
 
     suspend fun count(context: Context): Int = withContext(Dispatchers.IO) {
         storeFor(context).count()
+    }
+
+    suspend fun pending(context: Context): List<PendingExpense> = withContext(Dispatchers.IO) {
+        storeFor(context).pendingItems()
     }
 
     suspend fun rejectedCount(context: Context): Int = withContext(Dispatchers.IO) {

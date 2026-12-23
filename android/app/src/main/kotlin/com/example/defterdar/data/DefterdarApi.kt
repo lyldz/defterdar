@@ -250,7 +250,11 @@ data class LedgerSnapshot(
     val user2Enabled: Boolean = false,
     val viewerUserId: String = "user_1",
     val goals: List<GoalItem> = emptyList()
-)
+) {
+    val pickableExpenseCategories: List<String> get() = expenseCategories.filterNot { it in hiddenCategories }
+    val pickableIncomeCategories: List<String> get() = incomeCategories.filterNot { it in hiddenCategories }
+    val pickableDeductionCategories: List<String> get() = deductionCategories.filterNot { it in hiddenCategories }
+}
 
 data class GoalItem(
     val id: String = "",
@@ -301,6 +305,12 @@ object DefterdarApi {
 
     private val requestIds = RequestIds()
 
+    /** Son yazma isteğinde sunucunun döndürdüğü açıklama; başarıda ve ağ hatasında boş kalır. */
+    @Volatile
+    private var lastWriteError: String? = null
+
+    fun errorOr(fallback: String): String = lastWriteError ?: fallback
+
     private fun request(
         method: String,
         path: String,
@@ -308,6 +318,7 @@ object DefterdarApi {
         readTimeoutMs: Int = 25000
     ): Pair<Int, String> {
         val url = URL("$baseUrl$path")
+        if (method != "GET") lastWriteError = null
         val writeKey = if (method == "POST" || method == "PUT") "$currentUserId $method $path $body" else null
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -328,6 +339,9 @@ object DefterdarApi {
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
             if (writeKey != null) requestIds.answered(writeKey)
+            if (method != "GET" && code !in 200..299) {
+                lastWriteError = extractErrorDetail(code, text, "").ifBlank { null }
+            }
             code to text
         } finally {
             conn.disconnect()
@@ -364,7 +378,7 @@ object DefterdarApi {
                 if (uid.isNotBlank()) currentUserId = uid
                 Result.success(obj.optString("name", "Kullanıcı"))
             } else {
-                Result.failure(Exception("Hatalı PIN kodu!"))
+                Result.failure(Exception(errorOr("Hatalı PIN kodu!")))
             }
         } catch (e: Exception) {
             Result.failure(Exception("Sunucuya bağlanılamadı ($baseUrl). Tailscale açık mı?"))

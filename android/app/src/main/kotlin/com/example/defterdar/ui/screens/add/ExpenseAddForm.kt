@@ -78,8 +78,8 @@ fun ExpenseAddForm(
     var showExtraOptions by remember { mutableStateOf(false) }
     var pendingDuplicateConfirm by remember { mutableStateOf(false) }
 
-    val quickCategories = remember(snapshot.expenseCategories, snapshot.categoryUsage) {
-        val base = snapshot.expenseCategories.ifEmpty {
+    val quickCategories = remember(snapshot.expenseCategories, snapshot.hiddenCategories, snapshot.categoryUsage) {
+        val base = snapshot.pickableExpenseCategories.ifEmpty {
             listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Ulaşım", "Diğer")
         }
         base.sortedByDescending { snapshot.categoryUsage[it] ?: 0 }.take(6)
@@ -156,6 +156,7 @@ fun ExpenseAddForm(
                 }
 
                 is ExpenseAddResult.Retryable -> {
+                    try {
                     OfflineOutbox.enqueue(
                         context = context,
                         requestId = requestId,
@@ -170,15 +171,21 @@ fun ExpenseAddForm(
                         cardId = effectiveCardId,
                         paidBy = effectivePaidBy
                     )
+                    } catch (e: java.io.IOException) {
+                        draft.isSaving = false
+                        errorMsg = "Harcama kaydedilemedi: cihaza yazılamadı. Boş alanı kontrol edin."
+                        return@launch
+                    }
                     val corruptNotice = OfflineOutbox.consumeCorruptWarning(context)
                     draft.isSaving = false
+                    val repeatNote = if (draft.expenseRepeat) " Tekrar kuralı çevrimdışı kaydedilemez." else ""
                     draft.clearExpenseAfterSave()
                     val queuedMsg = if (corruptNotice != null) {
                         "$corruptNotice Yeni harcama kuyruğa alındı."
                     } else {
                         "Sunucuya ulaşılamadı; harcama çevrimdışı kuyruğa alındı."
                     }
-                    onSaved(queuedMsg)
+                    onSaved(queuedMsg + repeatNote)
                 }
 
                 is ExpenseAddResult.Rejected -> {
@@ -370,7 +377,7 @@ fun ExpenseAddForm(
                             isTasOcagi = false
                         )
                         draft.isSaving = false
-                        if (ok) onSaved("1 Poşet eklendi.") else errorMsg = "Poşet eklenemedi."
+                        if (ok) onSaved("1 Poşet eklendi.") else errorMsg = DefterdarApi.errorOr("Poşet eklenemedi.")
                     }
                 }
             ) {
@@ -443,16 +450,18 @@ fun ExpenseAddForm(
                     }
                     if (draft.isSaving) return@Button
                     val effectiveName = resolvedItemName()
-                    val hasDuplicate = snapshot.expenses.any {
-                        it.date == cleanDate &&
-                            abs(it.totalPrice - amt) < 0.01 &&
-                            (it.itemName.equals(effectiveName, ignoreCase = true) ||
-                                (draft.expenseMerchant.isNotBlank() && it.merchant.equals(draft.expenseMerchant.trim(), ignoreCase = true)))
-                    }
-                    if (hasDuplicate) {
-                        pendingDuplicateConfirm = true
-                    } else {
-                        performSaveExpense(cleanDate, amt)
+                    fun matches(date: String, total: Double, item: String, merchant: String) =
+                        date == cleanDate && abs(total - amt) < 0.01 &&
+                            (item.equals(effectiveName, ignoreCase = true) ||
+                                (draft.expenseMerchant.isNotBlank() && merchant.equals(draft.expenseMerchant.trim(), ignoreCase = true)))
+                    saveScope.launch {
+                        val hasDuplicate = snapshot.expenses.any { matches(it.date, it.totalPrice, it.itemName, it.merchant) } ||
+                            OfflineOutbox.pending(context).any { matches(it.date, it.amount, it.itemName, it.merchant) }
+                        if (hasDuplicate) {
+                            pendingDuplicateConfirm = true
+                        } else {
+                            performSaveExpense(cleanDate, amt)
+                        }
                     }
                 },
                 enabled = !isSaving,
@@ -475,7 +484,7 @@ fun ExpenseAddForm(
 
     if (showCategoryDialog) {
         CategoryPickerDialog(
-            categories = snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
+            categories = snapshot.pickableExpenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
             usage = snapshot.categoryUsage,
             selected = draft.expenseCategory,
             onPick = {

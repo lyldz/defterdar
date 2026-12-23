@@ -139,3 +139,6 @@ fun assetDisplayName(assetType: String): String = when (assetType) {
     "TRY" -> "TL"
     else -> assetType
 }
+
+/** TL ve döviz tutarı para gibi okunur ("1.250" = 1250); altın miktarı ondalıklıdır. */
+fun isMoneyAsset(assetType: String): Boolean = assetType.uppercase() in setOf("TRY", "USD", "EUR")

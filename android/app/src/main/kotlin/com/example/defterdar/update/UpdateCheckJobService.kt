@@ -35,8 +35,9 @@ class UpdateCheckJobService : JobService() {
                     if (UpdateManager.isUpdateAvailable(info)) {
                         val lastNotified = UpdateManager.getLastNotifiedVersion(applicationContext)
                         if (info.versionCode > lastNotified) {
-                            NotificationHelper.showUpdateNotification(applicationContext, info)
-                            UpdateManager.markVersionNotified(applicationContext, info.versionCode)
+                            if (NotificationHelper.showUpdateNotification(applicationContext, info)) {
+                                UpdateManager.markVersionNotified(applicationContext, info.versionCode)
+                            }
                         }
                     }
                 }

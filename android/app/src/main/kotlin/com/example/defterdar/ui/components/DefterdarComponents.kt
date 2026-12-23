@@ -1,5 +1,6 @@
 package com.example.defterdar.ui.components
 
+import com.example.defterdar.data.DefterdarApi
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -353,7 +354,7 @@ fun EditRecordSheet(
                     scope.launch {
                         val ok = onSave(out)
                         saving = false
-                        if (ok) onDismiss() else err = "Kaydedilemedi. Bağlantıyı kontrol edin."
+                        if (ok) onDismiss() else err = DefterdarApi.errorOr("Kaydedilemedi. Bağlantıyı kontrol edin.")
                     }
                 },
                 enabled = !saving,

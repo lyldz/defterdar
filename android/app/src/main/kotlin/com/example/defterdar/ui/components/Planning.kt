@@ -83,7 +83,8 @@ fun RecurringCard(
     privacyMode: Boolean,
     currency: String,
     onApply: suspend (String, Double, String) -> Boolean,
-    onDelete: suspend (String) -> Boolean
+    onDelete: suspend (String) -> Boolean,
+    confirmBeforeDelete: Boolean = true
 ) {
     var applying by remember { mutableStateOf<RecurringItem?>(null) }
     var deleting by remember { mutableStateOf<RecurringItem?>(null) }
@@ -128,7 +129,7 @@ fun RecurringCard(
                         modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
                     ) { Text("Ekle", style = DefterdarType.Caption, fontWeight = FontWeight.Bold) }
                 }
-                IconButton(onClick = { deleting = r }, modifier = Modifier.size(DefterdarSurface.MinTouchTarget)) {
+                IconButton(onClick = { if (confirmBeforeDelete) deleting = r else scope.launch { onDelete(r.id) } }, modifier = Modifier.size(DefterdarSurface.MinTouchTarget)) {
                     Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Tekrarlayanı Sil", tint = DefterdarColors.Danger, modifier = Modifier.size(18.dp))
                 }
             }

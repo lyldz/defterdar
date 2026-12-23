@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 
 private const val PREFS_NAME = "defterdar_prefs"
 private const val KEY_SERVER_URL = "server_url"
+internal const val KEY_PIN_LENGTH = "pin_length"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,8 +88,11 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
             isSubmitting = false
             res.onSuccess {
                 BiometricHelper.savePinIfEnabled(context, enteredPin)
+                prefs.edit().putInt(KEY_PIN_LENGTH, enteredPin.length).apply()
                 onUnlockSuccess()
             }.onFailure { err ->
+                // PIN uzunluğu değişmiş olabilir: sonraki denemede ✓ beklenir
+                prefs.edit().remove(KEY_PIN_LENGTH).apply()
                 errorMsg = err.message ?: "Hatalı PIN kodu"
                 pin = ""
                 triggerPinErrorShake()
@@ -118,7 +122,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
         errorMsg = ""
         val next = pin + digit
         pin = next
-        if (next.length == 4) {
+        if (next.length == prefs.getInt(KEY_PIN_LENGTH, 0)) {
             attemptLogin(next)
         }
     }
@@ -177,7 +181,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = "Giriş yapmak için PIN kodunuzu girin",
+                    text = "PIN kodunuzu girip ✓ tuşuna basın",
                     fontSize = 14.sp,
                     color = DefterdarColors.InkSecondary
                 )

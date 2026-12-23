@@ -30,6 +30,7 @@ import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.isValidYearMonth
 import com.example.defterdar.ui.parseMoney
 import com.example.defterdar.ui.parseOptionalMoney
+import com.example.defterdar.ui.isMoneyAsset
 import com.example.defterdar.ui.parseQuantity
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
@@ -49,8 +50,8 @@ fun IncomeAddForm(
 ) {
     val isSaving = draft.isSaving
     var err by remember { mutableStateOf("") }
-    val incCats = snapshot.incomeCategories.filter { !it.startsWith("Maaş") }.ifEmpty { listOf("Diğer Gelir") }
-    val dedCats = snapshot.deductionCategories.ifEmpty { listOf("Banka Kesintisi / Masraf") }
+    val incCats = snapshot.pickableIncomeCategories.filter { !it.startsWith("Maaş") }.ifEmpty { listOf("Diğer Gelir") }
+    val dedCats = snapshot.pickableDeductionCategories.ifEmpty { listOf("Banka Kesintisi / Masraf") }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -140,7 +141,7 @@ fun IncomeAddForm(
                         val gross = parseOptionalMoney(draft.incomeGross)
                         val withheld = parseOptionalMoney(draft.incomeDeduction)
                         val kmh = parseOptionalMoney(draft.incomeKmh)
-                        if (gross == null || withheld == null || kmh == null || kmh < 0.0) {
+                        if (gross == null || withheld == null || kmh == null || gross < 0.0 || withheld < 0.0 || kmh < 0.0) {
                             err = "Brüt, kesilen veya KMH tutarı geçersiz."
                             return@Button
                         }
@@ -160,7 +161,7 @@ fun IncomeAddForm(
                             if (ok) {
                                 draft.clearIncomeAfterSave()
                                 onSaved("Maaş kaydedildi.")
-                            } else err = "Kaydedilemedi."
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -209,14 +210,15 @@ fun IncomeAddForm(
                         draft.isSaving = true
                         saveScope.launch {
                             val ok = DefterdarApi.addIncome(draft.incomeDate.trim(), draft.incomeCategory, effectiveTitle, amt)
+                            var repeatFailed = false
                             if (ok && draft.incomeRepeat) {
-                                DefterdarApi.createRecurring("income", effectiveTitle, amt, draft.incomeCategory, markAppliedDate = draft.incomeDate.trim())
+                                repeatFailed = !DefterdarApi.createRecurring("income", effectiveTitle, amt, draft.incomeCategory, markAppliedDate = draft.incomeDate.trim())
                             }
                             draft.isSaving = false
                             if (ok) {
                                 draft.clearIncomeAfterSave()
-                                onSaved("Ek gelir kaydedildi.")
-                            } else err = "Kaydedilemedi."
+                                onSaved(if (repeatFailed) "Ek gelir kaydedildi. Tekrar kuralı kaydedilemedi." else "Ek gelir kaydedildi.")
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -279,8 +281,9 @@ fun IncomeAddForm(
                                 effectiveTitle,
                                 amt
                             )
+                            var repeatFailed = false
                             if (ok && draft.incomeRepeat) {
-                                DefterdarApi.createRecurring(
+                                repeatFailed = !DefterdarApi.createRecurring(
                                     "deduction",
                                     effectiveTitle,
                                     amt,
@@ -292,8 +295,8 @@ fun IncomeAddForm(
                             draft.isSaving = false
                             if (ok) {
                                 draft.clearIncomeAfterSave()
-                                onSaved("Kesinti kaydedildi.")
-                            } else err = "Kaydedilemedi."
+                                onSaved(if (repeatFailed) "Kesinti kaydedildi. Tekrar kuralı kaydedilemedi." else "Kesinti kaydedildi.")
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -372,14 +375,15 @@ fun BillAddForm(
                             val dt = draft.billDate.ifBlank { todayIso() }
                             val inst = draft.billInstitution.ifBlank { draft.billType }
                             val ok = DefterdarApi.addExpense(dt, inst, draft.billType, draft.billType, amt, "ortak", "Nakit / Banka Hesabı", false)
+                            var repeatFailed = false
                             if (ok && draft.billRepeat) {
-                                DefterdarApi.createRecurring("expense", draft.billType, amt, draft.billType, inst, "Nakit / Banka Hesabı", "ortak", markAppliedDate = dt)
+                                repeatFailed = !DefterdarApi.createRecurring("expense", draft.billType, amt, draft.billType, inst, "Nakit / Banka Hesabı", "ortak", markAppliedDate = dt)
                             }
                             draft.isSaving = false
                             if (ok) {
                                 draft.clearBillAfterSave()
-                                onSaved("Ev faturası kaydedildi.")
-                            } else err = "Kaydedilemedi."
+                                onSaved(if (repeatFailed) "Ev faturası kaydedildi. Tekrar kuralı kaydedilemedi." else "Ev faturası kaydedildi.")
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -424,14 +428,15 @@ fun BillAddForm(
                         saveScope.launch {
                             val dt = draft.billDate.ifBlank { todayIso() }
                             val ok = DefterdarApi.addExpense(dt, "Vodafone", "Vodafone Cep Faturası", "Vodafone Cep Faturası", amt, "sahsi", "Kredi Kartı", false, draft.billNotes)
+                            var repeatFailed = false
                             if (ok && draft.billRepeat) {
-                                DefterdarApi.createRecurring("expense", "Vodafone Cep Faturası", amt, "Vodafone Cep Faturası", "Vodafone", "Kredi Kartı", "sahsi", markAppliedDate = dt)
+                                repeatFailed = !DefterdarApi.createRecurring("expense", "Vodafone Cep Faturası", amt, "Vodafone Cep Faturası", "Vodafone", "Kredi Kartı", "sahsi", markAppliedDate = dt)
                             }
                             draft.isSaving = false
                             if (ok) {
                                 draft.clearBillAfterSave()
-                                onSaved("Vodafone faturası kaydedildi.")
-                            } else err = "Kaydedilemedi."
+                                onSaved(if (repeatFailed) "Vodafone faturası kaydedildi. Tekrar kuralı kaydedilemedi." else "Vodafone faturası kaydedildi.")
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -477,7 +482,7 @@ fun BillAddForm(
                             if (ok) {
                                 draft.clearBillAfterSave()
                                 onSaved("Aidat dönemi eklendi.")
-                            } else err = "Kaydedilemedi."
+                            } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                         }
                     },
                     enabled = !isSaving,
@@ -556,7 +561,7 @@ fun DebtAddForm(
             if (err.isNotBlank()) Text(err, style = DefterdarType.Caption, color = DefterdarColors.Danger)
             Button(
                 onClick = {
-                    val amt = (if (draft.debtAssetType == "TRY") parseMoney(draft.debtAmount) else parseQuantity(draft.debtAmount)) ?: 0.0
+                    val amt = (if (isMoneyAsset(draft.debtAssetType)) parseMoney(draft.debtAmount) else parseQuantity(draft.debtAmount)) ?: 0.0
                     if (draft.debtCreditor.isBlank() || amt <= 0.0) { err = "Alacaklı ve miktar girin."; return@Button }
                     if (draft.isSaving) return@Button
                     draft.isSaving = true
@@ -567,7 +572,7 @@ fun DebtAddForm(
                         if (ok) {
                             draft.clearDebtAfterSave()
                             onSaved("Borç kaydedildi.")
-                        } else err = "Kaydedilemedi."
+                        } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                     }
                 },
                 enabled = !isSaving,
@@ -648,7 +653,7 @@ fun DebtAddForm(
                         if (ok) {
                             draft.clearDebtAfterSave()
                             onSaved("Kredi kartı borcu kaydedildi.")
-                        } else err = "Kaydedilemedi."
+                        } else err = DefterdarApi.errorOr("Kaydedilemedi.")
                     }
                 },
                 enabled = !isSaving,

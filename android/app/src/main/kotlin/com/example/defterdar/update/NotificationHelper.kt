@@ -55,9 +55,9 @@ object NotificationHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun showUpdateNotification(context: Context, release: AppReleaseInfo) {
+    fun showUpdateNotification(context: Context, release: AppReleaseInfo): Boolean {
         ensureChannels(context)
-        if (!hasNotificationPermission(context)) return
+        if (!hasNotificationPermission(context)) return false
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -86,10 +86,11 @@ object NotificationHelper {
             .setContentIntent(pendingIntent)
             .build()
 
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_UPDATE, notification)
+            true
         } catch (_: SecurityException) {
-            // Kullanıcı bildirim iznini sonradan kapattıysa sessizce geç
+            false // Kullanıcı bildirim iznini sonradan kapattıysa sessizce geç
         }
     }
 

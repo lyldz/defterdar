@@ -74,6 +74,7 @@ fun ExpensesScreen(
     snapshot: LedgerSnapshot,
     privacyMode: Boolean,
     initialScopeFilter: String,
+    onScopeFilterConsumed: () -> Unit = {},
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onToggleScope: (String) -> Unit,
@@ -97,7 +98,14 @@ fun ExpensesScreen(
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
-    var scopeFilter by remember(initialScopeFilter) { mutableStateOf(initialScopeFilter) }
+    var scopeFilter by remember { mutableStateOf(initialScopeFilter) }
+    // Özet'ten gelen filtre bir kez uygulanır; sonra kullanıcının seçimi geçerlidir
+    LaunchedEffect(initialScopeFilter) {
+        if (initialScopeFilter.isNotEmpty()) {
+            scopeFilter = initialScopeFilter
+            onScopeFilterConsumed()
+        }
+    }
     var onlyWithPhoto by remember { mutableStateOf(false) }
 
     var detailBlock by remember { mutableStateOf<ExpenseGroupBlock?>(null) }
@@ -548,7 +556,7 @@ fun ExpensesScreen(
     editingItem?.let { item ->
         EditExpenseBottomSheet(
             item = item,
-            categories = snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
+            categories = snapshot.pickableExpenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
             categoryUsage = snapshot.categoryUsage,
             onDismiss = { editingItem = null },
             onSave = { date, merchant, name, cat, qty, total, expScope, payment, onFailed ->
@@ -1100,7 +1108,7 @@ private fun EditExpenseBottomSheet(
                             validationError = ""
                             onSave(date.trim(), merchant.trim(), name.trim(), category, qty, total, expScope, payment) {
                                 isSaving = false
-                                validationError = "Kaydedilemedi. Bağlantıyı kontrol edip yeniden deneyin."
+                                validationError = DefterdarApi.errorOr("Kaydedilemedi. Bağlantıyı kontrol edip yeniden deneyin.")
                             }
                         }
                     }

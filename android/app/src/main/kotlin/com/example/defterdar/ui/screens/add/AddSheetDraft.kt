@@ -117,12 +117,12 @@ class AddSheetDraft {
             defaultsInitialized = true
         }
         if (incomeCategory.isBlank()) {
-            incomeCategory = snapshot.incomeCategories
+            incomeCategory = snapshot.pickableIncomeCategories
                 .firstOrNull { !it.startsWith("Maaş") }
                 ?: "Diğer Gelir"
         }
         if (deductionCategory.isBlank()) {
-            deductionCategory = snapshot.deductionCategories.firstOrNull() ?: "Banka Kesintisi / Masraf"
+            deductionCategory = snapshot.pickableDeductionCategories.firstOrNull() ?: "Banka Kesintisi / Masraf"
         }
     }
 
@@ -143,10 +143,12 @@ class AddSheetDraft {
             }
             3 -> {
                 activeKind = AddEntryKind.INCOME
+                if (incomeSub == 2) incomeSub = 0 // "Gelir + Ekle" kesinti sekmesinde açılmasın
                 showReceiptScanner = false
             }
-            4 -> {
+            4, 6 -> {
                 activeKind = AddEntryKind.DEBT
+                debtSub = if (mode == 6) 1 else 0
                 showReceiptScanner = false
             }
             5 -> {
