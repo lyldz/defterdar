@@ -1,5 +1,6 @@
 package com.example.defterdar.ui.screens.add
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +84,12 @@ fun ExpenseAddForm(
             listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Ulaşım", "Diğer")
         }
         base.sortedByDescending { snapshot.categoryUsage[it] ?: 0 }.take(6)
+    }
+
+    LaunchedEffect(snapshot.hiddenCategories, draft.expenseCategory) {
+        if (draft.expenseCategory in snapshot.hiddenCategories) {
+            draft.expenseCategory = quickCategories.firstOrNull { it !in snapshot.hiddenCategories } ?: "Diğer"
+        }
     }
 
     val recentMerchants = remember(snapshot.expenses) {
@@ -255,7 +262,9 @@ fun ExpenseAddForm(
 
         // 2. Kategori düğmeleri + Tümü
         val displayCategories = remember(quickCategories, draft.expenseCategory) {
-            if (draft.expenseCategory.isNotBlank() && draft.expenseCategory !in quickCategories) {
+            if (draft.expenseCategory.isNotBlank() && draft.expenseCategory !in quickCategories &&
+                draft.expenseCategory !in snapshot.hiddenCategories
+            ) {
                 listOf(draft.expenseCategory) + quickCategories
             } else {
                 quickCategories
@@ -454,9 +463,16 @@ fun ExpenseAddForm(
                         date == cleanDate && abs(total - amt) < 0.01 &&
                             (item.equals(effectiveName, ignoreCase = true) ||
                                 (draft.expenseMerchant.isNotBlank() && merchant.equals(draft.expenseMerchant.trim(), ignoreCase = true)))
+                    draft.isSaving = true // kontrol sürerken ikinci dokunuş yeni kayıt açmasın
                     saveScope.launch {
+                        val pending = try {
+                            OfflineOutbox.pending(context)
+                        } catch (e: java.io.IOException) {
+                            emptyList() // kuyruk okunamazsa kayıt yine denenir
+                        }
                         val hasDuplicate = snapshot.expenses.any { matches(it.date, it.totalPrice, it.itemName, it.merchant) } ||
-                            OfflineOutbox.pending(context).any { matches(it.date, it.amount, it.itemName, it.merchant) }
+                            pending.any { matches(it.date, it.amount, it.itemName, it.merchant) }
+                        draft.isSaving = false
                         if (hasDuplicate) {
                             pendingDuplicateConfirm = true
                         } else {

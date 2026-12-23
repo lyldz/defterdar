@@ -247,7 +247,7 @@ fun DebtsScreen(
                                             "/api/hand-debts/${h.id}",
                                             listOf(
                                                 EditField("creditor", "Alacaklı", h.creditor),
-                                                EditField("borrowed_amount", "Borç Miktarı", plainNumber(h.originalAmount), if (h.assetType == "TRY") EditKind.MONEY else EditKind.QUANTITY),
+                                                EditField("borrowed_amount", "Borç Miktarı", plainNumber(h.originalAmount), if (isMoneyAsset(h.assetType)) EditKind.MONEY else EditKind.QUANTITY),
                                                 EditField("borrow_date", "Alış Tarihi", h.borrowDate, EditKind.DATE),
                                                 EditField("notes", "Not", h.notes)
                                             )

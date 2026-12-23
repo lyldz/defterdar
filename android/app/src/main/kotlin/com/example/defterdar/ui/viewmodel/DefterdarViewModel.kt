@@ -128,7 +128,7 @@ class DefterdarViewModel : ViewModel() {
 
     fun refreshOutboxCount() {
         val ctx = appContext ?: return
-        viewModelScope.launch {
+        viewModelScope.launch { guardOutbox {
             val cnt = OfflineOutbox.count(ctx)
             val rejected = OfflineOutbox.rejectedCount(ctx)
             val rejectionMessage = OfflineOutbox.rejectedMessage(ctx)
@@ -141,12 +141,12 @@ class DefterdarViewModel : ViewModel() {
                     outboxWarning = warning ?: it.outboxWarning
                 )
             }
-        }
+        } }
     }
 
     fun flushOutboxNow(onMessage: (String) -> Unit) {
         val ctx = appContext ?: return
-        viewModelScope.launch {
+        viewModelScope.launch { guardOutbox {
             val result = OfflineOutbox.flush(ctx)
             val warning = OfflineOutbox.consumeCorruptWarning(ctx)
             val rejectionMessage = result.rejectionMessage ?: OfflineOutbox.rejectedMessage(ctx)
@@ -174,6 +174,15 @@ class DefterdarViewModel : ViewModel() {
                 messages.add("${result.rejectedCount} harcama kalıcı olarak reddedildi; uygulama bunları yeniden denemeyecek.")
             }
             if (messages.isNotEmpty()) onMessage(messages.joinToString(" "))
+        } }
+    }
+
+    /** Kuyruk dosyası okunamaz/yazılamazsa uygulama kapanmaz, uyarı gösterilir. */
+    private suspend fun guardOutbox(action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (e: java.io.IOException) {
+            _uiState.update { it.copy(outboxWarning = "Çevrimdışı kuyruk okunamadı veya yazılamadı.") }
         }
     }
 
@@ -583,6 +592,8 @@ class DefterdarViewModel : ViewModel() {
             res.onSuccess { snap ->
                 val raw = DefterdarApi.lastRawLedgerJson
                 val ctx = appContext
+                ctx?.getSharedPreferences("defterdar_prefs", android.content.Context.MODE_PRIVATE)
+                    ?.edit()?.putBoolean(com.example.defterdar.ui.KEY_USER2_ENABLED, snap.user2Enabled)?.apply()
                 if (cycleStart.isNullOrBlank() && ctx != null && !raw.isNullOrBlank()) {
                     LedgerCache.save(ctx, raw)
                 }

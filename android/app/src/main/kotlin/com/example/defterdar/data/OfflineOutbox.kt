@@ -276,7 +276,8 @@ object OfflineOutbox {
                         isTasOcagi = item.isTasOcagi,
                         cardId = item.cardId,
                         clientRequestId = item.id,
-                        paidBy = item.paidBy.ifBlank { null }
+                        paidBy = item.paidBy.ifBlank { null },
+                        trackError = false
                     )
                 }
             )

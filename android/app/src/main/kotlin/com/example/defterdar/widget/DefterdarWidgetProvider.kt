@@ -42,9 +42,14 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
                     .putString(KEY_WIDGET_CURRENCY, currency)
                     .apply()
 
+                refreshAll(context)
+            }
+        }
+
+        private fun refreshAll(context: Context) {
+            runCatching {
                 val mgr = AppWidgetManager.getInstance(context)
-                val ids = mgr.getAppWidgetIds(ComponentName(context, DefterdarWidgetProvider::class.java))
-                for (id in ids) {
+                for (id in mgr.getAppWidgetIds(ComponentName(context, DefterdarWidgetProvider::class.java))) {
                     updateSingleWidget(context, mgr, id)
                 }
             }
@@ -53,7 +58,15 @@ class DefterdarWidgetProvider : AppWidgetProvider() {
         /** Gizlilik değişince yalnız maskeyi günceller; ekranda eski dönem açık olsa da bakiye değişmez. */
         fun setPrivacy(context: Context, privacyMode: Boolean) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val balance = prefs.getString(KEY_WIDGET_AMOUNT, null)?.toDoubleOrNull() ?: return
+            val balance = prefs.getString(KEY_WIDGET_AMOUNT, null)?.toDoubleOrNull()
+            if (balance == null) {
+                // Tutar henüz saklanmamış: gizlenecekse yazıyı maskele, açılacaksa yenilemeyi bekle
+                if (privacyMode && prefs.contains(KEY_WIDGET_BALANCE)) {
+                    prefs.edit().putString(KEY_WIDGET_BALANCE, formatMoney(0.0, true, "TRY")).apply()
+                    refreshAll(context)
+                }
+                return
+            }
             saveAndRefresh(
                 context, balance, prefs.getString(KEY_WIDGET_CURRENCY, "TRY") ?: "TRY",
                 prefs.getString(KEY_WIDGET_CYCLE, "") ?: "", privacyMode

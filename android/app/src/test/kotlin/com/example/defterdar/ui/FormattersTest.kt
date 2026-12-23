@@ -121,4 +121,10 @@ class FormattersTest {
         assertNull(normalizeServerUrl("http://bad host"))
         assertNull(normalizeServerUrl(""))
     }
+
+    @Test
+    fun isMoneyAsset_treatsCurrenciesAsMoneyAndGoldAsQuantity() {
+        listOf("TRY", "usd", "eur").forEach { assertTrue(it, isMoneyAsset(it)) }
+        listOf("gram_24", "gram_22", "ceyrek", "cumhuriyet").forEach { assertFalse(it, isMoneyAsset(it)) }
+    }
 }

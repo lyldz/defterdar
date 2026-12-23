@@ -58,6 +58,10 @@ object NotificationHelper {
     fun showUpdateNotification(context: Context, release: AppReleaseInfo): Boolean {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return false
+        val manager = NotificationManagerCompat.from(context)
+        if (!manager.areNotificationsEnabled() ||
+            manager.getNotificationChannelCompat(CHANNEL_UPDATES)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
+        ) return false
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP

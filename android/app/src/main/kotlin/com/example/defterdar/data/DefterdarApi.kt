@@ -315,10 +315,11 @@ object DefterdarApi {
         method: String,
         path: String,
         body: JSONObject? = null,
-        readTimeoutMs: Int = 25000
+        readTimeoutMs: Int = 25000,
+        trackError: Boolean = method != "GET"
     ): Pair<Int, String> {
+        if (trackError) lastWriteError = null
         val url = URL("$baseUrl$path")
-        if (method != "GET") lastWriteError = null
         val writeKey = if (method == "POST" || method == "PUT") "$currentUserId $method $path $body" else null
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -339,7 +340,7 @@ object DefterdarApi {
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
             if (writeKey != null) requestIds.answered(writeKey)
-            if (method != "GET" && code !in 200..299) {
+            if (trackError && code !in 200..299) {
                 lastWriteError = extractErrorDetail(code, text, "").ifBlank { null }
             }
             code to text
@@ -902,7 +903,8 @@ object DefterdarApi {
         notes: String = "",
         cardId: String = "",
         clientRequestId: String = UUID.randomUUID().toString(),
-        paidBy: String? = null
+        paidBy: String? = null,
+        trackError: Boolean = true
     ): ExpenseAddResult = withContext(Dispatchers.IO) {
         try {
             val body = JSONObject()
@@ -922,7 +924,7 @@ object DefterdarApi {
             if (!paidBy.isNullOrBlank()) {
                 body.put("paid_by", paidBy)
             }
-            val (code, response) = request("POST", "/api/expenses", body)
+            val (code, response) = request("POST", "/api/expenses", body, trackError = trackError)
             val message = extractErrorDetail(code, response, "Harcama kaydedilemedi (HTTP $code).")
             when {
                 code in 200..299 -> ExpenseAddResult.Saved
