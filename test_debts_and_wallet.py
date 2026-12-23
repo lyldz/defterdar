@@ -27,8 +27,6 @@ class DebtsAndWalletTests(unittest.TestCase):
             patch.object(storage, "BACKUPS_DIR", self.backups_dir),
             patch.object(storage, "CLOSINGS_DIR", self.closings_dir),
             patch.object(storage, "UPLOADS_DIR", self.uploads_dir),
-            patch.object(defterdar_app, "DATA_FILE", self.data_file),
-            patch.object(defterdar_app, "CLOSINGS_DIR", self.closings_dir),
             patch.object(defterdar_app, "UPLOADS_DIR", self.uploads_dir),
         ]
         for p in self.patchers:

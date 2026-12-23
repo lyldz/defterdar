@@ -552,13 +552,6 @@ fun DefterdarApp(
                                                 }
                                             }
                                         },
-                                        onSyncGitHub = {
-                                            scope.launch {
-                                                val res = DefterdarApi.syncGitHub()
-                                                res.onSuccess { showFeedback(it) }
-                                                    .onFailure { showFeedback(it.message ?: "GitHub yedeği başarısız.") }
-                                            }
-                                        },
                                         onReset = {
                                             scope.launch {
                                                 if (DefterdarApi.resetSettings()) {

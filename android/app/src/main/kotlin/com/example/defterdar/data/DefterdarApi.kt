@@ -1240,25 +1240,6 @@ object DefterdarApi {
         } catch (_: Exception) { false }
     }
 
-    suspend fun syncGitHub(): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val (code, text) = request("POST", "/api/github-sync", JSONObject(), readTimeoutMs = 45000)
-            if (code in 200..299) {
-                Result.success(JSONObject(text).optString("message", "GitHub yedeği tamamlandı"))
-            } else {
-                val detail = try {
-                    JSONObject(text).optString("detail", "").trim()
-                } catch (_: Exception) {
-                    ""
-                }
-                val message = if (detail.isNotEmpty()) detail else "GitHub senkronizasyon hatası ($code)"
-                Result.failure(Exception(message))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
     suspend fun updateSettings(s: AppSettings): Boolean = withContext(Dispatchers.IO) {
         try {
             val body = JSONObject()

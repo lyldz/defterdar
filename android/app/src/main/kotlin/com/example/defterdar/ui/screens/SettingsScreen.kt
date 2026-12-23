@@ -53,7 +53,6 @@ fun SettingsScreen(
     initial: AppSettings,
     onSave: (AppSettings) -> Unit,
     onAddCategory: (group: String, name: String) -> Unit,
-    onSyncGitHub: () -> Unit,
     onReset: () -> Unit,
     onExport: () -> Unit,
     onImport: (String) -> Unit,
@@ -465,16 +464,6 @@ fun SettingsScreen(
                 HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
                 Spacer(Modifier.height(12.dp))
 
-                Button(
-                    onClick = onSyncGitHub,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    Text("Private GitHub'a Yedekle", fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExport, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
                         Text("JSON Dışa Aktar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

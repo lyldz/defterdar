@@ -98,7 +98,7 @@ flowchart LR
     end
 
     API -- "REST, oturum çerezi" --> APP
-    APP -- "yedekleme ve sürüm / APK" --> GH["GitHub"]
+    APP -- "sürüm / APK" --> GH["GitHub"]
     APP -- "canlı kurlar" --> RATES["Kur servisleri"]
 ```
 
@@ -127,7 +127,7 @@ defterdar/
 | Sunucu işletim sistemi | Linux / Unix benzeri (`app.py`, `pwd` modülünü kullanır) |
 | Python | 3.12 (CI'da kullanılan sürüm) |
 | Tesseract OCR | Türkçe (`tur`) dil paketiyle |
-| Git | GitHub yedekleme için |
+| Git | Güncelleme deposunu `origin` adresinden bulmak için |
 | JDK | 17 (yalnızca APK derlemek için) |
 | Android SDK | `compileSdk` 36 (yalnızca APK derlemek için) |
 | Telefon | Android 7.0 (API 24) veya üzeri |
@@ -217,10 +217,6 @@ GitHub Actions'ta anahtar deposu `DEFTERDAR_KEYSTORE_B64` gizli değişkeninden 
 | **Borçlar** | Elden/altın borçları, kredi kartları, kurlar, mahsuplaşma |
 
 Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar ve PIN'ler, tema, dönem başlangıcı, OCR seçenekleri, kategoriler ve yedekleme.
-
-### GitHub yedekleme
-
-**Private GitHub'a Yedekle** düğmesi `data/defterdar.json` ve `data/closings/` yollarını commit'leyip `origin` deposunun `main` dalına göndermek içindir. Depo herkese açıksa veya kopya `main` dalında değilse düğme hiçbir şey göndermeden hata verir. `data/` klasörü `.gitignore` içinde olduğundan düğme bu depoda çalışmaz; ayrı bir özel yedek deposu gerekir.
 
 > [!CAUTION]
 > Defter ve yüklenen fişler gerçek finansal veri içerir. Depoyu herkese açık yapmayın.

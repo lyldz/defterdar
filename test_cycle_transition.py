@@ -70,7 +70,7 @@ class CycleTransitionTests(unittest.TestCase):
         ledger = self._ledger()
         before = self._summary(ledger, datetime(2026, 12, 14, 23, 59))["wallet"]["wallet_balance"]
         after = self._summary(ledger, datetime(2026, 12, 15, 0, 0))["wallet"]["wallet_balance"]
-        self.assertEqual(before, after)
+        self.assertEqual(before, after + 40.0)  # 15 Aralık tarihli gider gününde düşer
         self.assertEqual(after, 1000.0 + 500.0 - 60.0 - 100.0 - 40.0)
 
     def test_closing_is_sealed_on_the_15th_not_on_the_14th(self):

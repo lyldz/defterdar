@@ -52,8 +52,6 @@ from settings_schema import (
 )
 from storage import (
     BASE_DIR,
-    CLOSINGS_DIR,
-    DATA_FILE,
     UPLOADS_DIR,
     InvalidLedgerBackupError,
     InvalidRecoveryPinError,
@@ -2297,104 +2295,6 @@ async def parse_uploaded_pdf(
     parsed["filename"] = filename
     parsed["image_filename"] = saved_image_filename
     return parsed
-
-
-_GIT_SYNC_LOCK = threading.Lock()
-
-
-def _run_git(args: List[str], timeout: int = 30) -> subprocess.CompletedProcess:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=str(BASE_DIR),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
-        raise RuntimeError(f"git {' '.join(args)} hatası: {err}")
-    return proc
-
-
-def _github_repo_is_public(repo: str) -> bool:
-    """Depo anahtarsız görülebiliyorsa herkese açıktır. Emin olunamazsa hata verir (yedek gönderilmez)."""
-    try:
-        _fetch_github_json(f"https://api.github.com/repos/{repo}", None)
-        return True
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return False
-        raise RuntimeError(f"depo görünürlüğü doğrulanamadı (HTTP {exc.code})") from exc
-
-
-@app.post("/api/github-sync")
-def sync_to_github(user_id: str = Depends(get_current_user_id)):
-    _require_user_1(user_id, "GitHub yedekleme yetkisi yalnızca 1. Kullanıcıya aittir.")
-    with _GIT_SYNC_LOCK:
-        try:
-            branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], timeout=10).stdout.strip()
-            if branch != "main":
-                # `push origin main` başka daldaki kaydı göndermez; yedek alınmış gibi görünürdü.
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Yedek alınmadı: sunucu deposu 'main' yerine '{branch}' dalında.",
-                )
-            if _github_repo_is_public(_detect_github_repo()):
-                raise HTTPException(
-                    status_code=409,
-                    detail="Yedek alınmadı: GitHub deposu herkese açık; defter ve PIN bilgileri yayımlanırdı.",
-                )
-            with ledger_lock():
-                paths: List[str] = []
-                if DATA_FILE.exists():
-                    paths.append("data/defterdar.json")
-                if CLOSINGS_DIR.exists():
-                    paths.append("data/closings/")
-
-                if paths:
-                    _run_git(["add", *paths], timeout=15)
-                    staged = _run_git(["diff", "--cached", "--name-only", "--", *paths], timeout=10)
-                    has_staged_changes = bool(staged.stdout.strip())
-                else:
-                    has_staged_changes = False
-
-                if has_staged_changes:
-                    commit_msg = f"chore(ledger): muhasebe kayitlarini guncelle ({datetime.now().strftime('%Y-%m-%d %H:%M')})"
-                    _run_git(["commit", "-m", commit_msg, "--", *paths], timeout=15)
-
-            _run_git(["fetch", "origin", "main"], timeout=30)
-            ahead_count = int(_run_git(["rev-list", "--count", "origin/main..HEAD"], timeout=10).stdout.strip() or "0")
-            behind_count = int(_run_git(["rev-list", "--count", "HEAD..origin/main"], timeout=10).stdout.strip() or "0")
-
-            if ahead_count == 0 and behind_count == 0:
-                return {"status": "ok", "message": "Tüm muhasebe kayıtları zaten GitHub'da güncel."}
-
-            if behind_count > 0:
-                with ledger_lock():
-                    try:
-                        _run_git(["rebase", "--autostash", "origin/main"], timeout=30)
-                    except RuntimeError:
-                        subprocess.run(
-                            ["git", "rebase", "--abort"],
-                            cwd=str(BASE_DIR),
-                            capture_output=True,
-                            text=True,
-                            timeout=15,
-                        )
-                        raise
-
-            if ahead_count > 0:
-                _run_git(["push", "origin", "main"], timeout=30)
-                return {
-                    "status": "ok",
-                    "message": "Muhasebe kayıtları Private GitHub repona (lyldz/defterdar) başarıyla yedeklendi!",
-                }
-
-            return {"status": "ok", "message": "Sunucu GitHub'daki son değişikliklerle güncellendi; gönderilecek yeni kayıt yok."}
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"GitHub senkronizasyon hatası: {exc}")
 
 
 _RELEASE_CACHE_LOCK = threading.Lock()

@@ -4,7 +4,6 @@ import shutil
 import tempfile
 import time
 import unittest
-import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -346,37 +345,6 @@ class DataIntegrityTests(unittest.TestCase):
             res = self.client.post("/api/incomes", json=body, headers=headers)
             self.assertEqual(res.status_code, 200, res.text)
             self.assertEqual(res.headers.get("access-control-allow-origin"), "http://localhost:8765")
-
-    def test_github_backup_refuses_to_report_success_from_another_branch(self):
-        calls = []
-
-        def fake_git(args, timeout=30):
-            calls.append(args[0])
-            return type("P", (), {"stdout": "deneme\n", "stderr": "", "returncode": 0})()
-
-        with patch.object(defterdar_app, "_run_git", side_effect=fake_git):
-            res = self.client.post("/api/github-sync")
-        self.assertEqual(res.status_code, 409, res.text)
-        self.assertNotIn("commit", calls)
-
-    def test_github_backup_never_sends_the_ledger_to_a_public_repo(self):
-        calls = []
-
-        def fake_git(args, timeout=30):
-            calls.append(args[0])
-            return type("P", (), {"stdout": "main\n", "stderr": "", "returncode": 0})()
-
-        def http_error(code):
-            return urllib.error.HTTPError("https://api.github.com", code, "x", None, None)
-
-        with patch.object(defterdar_app, "_run_git", side_effect=fake_git), \
-             patch.object(defterdar_app, "_detect_github_repo", return_value="a/b"):
-            with patch.object(defterdar_app, "_fetch_github_json", return_value={}):
-                public = self.client.post("/api/github-sync")
-            with patch.object(defterdar_app, "_fetch_github_json", side_effect=http_error(403)):
-                unknown = self.client.post("/api/github-sync")
-        self.assertEqual((public.status_code, unknown.status_code), (409, 500))
-        self.assertEqual(set(calls), {"rev-parse"})
 
 
 if __name__ == "__main__":

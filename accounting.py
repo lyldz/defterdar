@@ -565,6 +565,7 @@ def compute_summary(
     weekly_expenses = 0.0
     monthly_expenses = 0.0
     cash_debit_expenses_all = 0.0
+    wallet_cash_expenses = 0.0
     credit_card_expenses_all = 0.0
     total_bag_count = 0
     total_bag_cost = 0.0
@@ -611,6 +612,8 @@ def compute_summary(
 
         if is_cash_or_debit_payment(e.get("payment_method", "Kredi Kartı")):
             cash_debit_expenses_all += amt
+            if dt <= today_str:
+                wallet_cash_expenses += amt
         else:
             credit_card_expenses_all += amt
 
@@ -698,13 +701,16 @@ def compute_summary(
             })
 
     total_income = round(sum(float(i.get("amount") or 0) for i in visible_incomes), 2)
-    # Tarihi henüz gelmemiş gelir, tarihi gelene kadar kalan paraya (cüzdana) katılmaz.
+    # Tarihi henüz gelmemiş gelir, gider ve kesinti, günü gelene kadar cüzdana işlenmez.
     wallet_income = round(
         sum(float(i.get("amount") or 0) for i in visible_incomes if i.get("date", "") <= today_str), 2
     )
     monthly_income = round(sum(float(i.get("amount") or 0) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
 
     total_deductions = round(sum(float(d.get("amount") or 0) for d in visible_deductions), 2)
+    wallet_deductions = round(
+        sum(float(d.get("amount") or 0) for d in visible_deductions if d.get("date", "") <= today_str), 2
+    )
     monthly_deductions = round(sum(float(d.get("amount") or 0) for d in visible_deductions if d.get("date", "").startswith(month_prefix)), 2)
 
     total_cc_debt = round(sum(float(c.get("remaining_debt") or 0) for c in visible_cards), 2)
@@ -793,7 +799,7 @@ def compute_summary(
     else:
         total_inflow = round(opening_balance + wallet_income, 2)
         total_cash_outflow = round(
-            total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
+            wallet_deductions + wallet_cash_expenses + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
             2,
         )
         wallet_balance = round(total_inflow - total_cash_outflow, 2)
