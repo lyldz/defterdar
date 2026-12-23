@@ -115,6 +115,13 @@ class DefterdarE2ETest {
         sheetClick(text)
     }
 
+    /** Otomatik gönderim her zaman olmaz (ilk giriş, iki kullanıcı): o zaman ✓ tuşuna basılır. */
+    private fun enterPin() {
+        pin.forEach { click(it.toString()) }
+        val confirm = hasContentDescription("Giriş Yap") and hasClickAction()
+        if (exists(confirm)) rule.onAllNodes(confirm).onFirst().performClick()
+    }
+
     private fun scrollTo(m: SemanticsMatcher) {
         waitSnackGone()
         rule.onAllNodes(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
@@ -275,10 +282,7 @@ class DefterdarE2ETest {
         log("SÜRE  soğuk açılış → PIN ekranı               ${SystemClock.uptimeMillis() - tLaunch} ms")
         shot("01_pin"); layoutAudit("PIN")
         timed("PIN girişi → Özet") {
-            pin.forEach { click(it.toString()) }
-            // İlk girişte otomatik gönderim yoktur: ✓ tuşuna basılır
-            val confirm = hasContentDescription("Giriş Yap") and hasClickAction()
-            if (exists(confirm)) rule.onAllNodes(confirm).onFirst().performClick()
+            enterPin()
             waitFor(navItem("İşlemler"), 30_000, "alt menü")
         }
         val startCount = expensesOnServer().size
@@ -580,8 +584,8 @@ class DefterdarE2ETest {
         }
 
         openMorePage("Fiş OCR & Arayüz")
-        scrollTo(hasSetTextAction() and hasText("Bildirim (ms)"))
-        type("Bildirim (ms)", "3000"); hideKeyboard()
+        scrollTo(hasSetTextAction() and hasText("OCR Kenar (px)"))
+        type("OCR Kenar (px)", "1000"); hideKeyboard()
         scrollTo(hasText("Ayarları Kaydet"))
         timed("ayar kaydet") { click("Ayarları Kaydet"); waitText("Ayarlar kaydedildi.") }
         shot("15_ayarlar_ocr")
@@ -600,7 +604,7 @@ class DefterdarE2ETest {
         Espresso.pressBack(); rule.waitForIdle() // panel kapanır ama kilit açılmadan taslak durmalı
         rule.onNode(hasContentDescription("Kilitle")).performClick()
         waitFor(hasText("9") and hasClickAction(), 15_000, "PIN ekranı")
-        timed("yeniden giriş") { pin.forEach { click(it.toString()) }; waitFor(navItem("İşlemler"), 30_000) }
+        timed("yeniden giriş") { enterPin(); waitFor(navItem("İşlemler"), 30_000) }
         openAddPanel()
         assertFalse("kilit sonrası + paneli taslağı sıfırlanmadı!", exists(hasText("987,65")))
         Espresso.pressBack(); rule.waitForIdle()
