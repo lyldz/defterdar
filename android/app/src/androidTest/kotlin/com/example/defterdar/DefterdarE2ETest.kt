@@ -289,10 +289,11 @@ class DefterdarE2ETest {
             nav(t); shot("02_${i}_$t"); layoutAudit(t)
         }
         nav("Özet")
-        assertTrue("Hesapta kalan görünmedi", exists(hasText("Hesapta kalan", substring = true)))
+        assertTrue("Dönem sonucu görünmedi", exists(hasText("Dönem geliri", substring = true)))
         assertTrue("Ortak harcama dokunmadan görünmedi", exists(hasText("Ortak harcama")))
         click("Giren / çıkan", substring = true)
         waitText("Giren")
+        waitText("Hesapta kalan")
         shot("02_4_Ozet_detay")
         click("Gizle", substring = true)
 
