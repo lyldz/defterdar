@@ -159,7 +159,11 @@ def main():
     aid = call("POST", "/api/aidat", {"month_key": "2026-12", "amount": 750, "status": "unpaid", "notes": ""})["item"]["id"]
     call("POST", f"/api/aidat/{aid}/pay")
     call("POST", "/api/custom-entries", {"tab_name": "Test Hobi", "subtab_name": "Genel", "date": days[9], "title": "Boya seti", "amount": 340.9, "unit": "TRY", "notes": "x"})
-    call("POST", "/api/settlements", {"cycle_start": base["summary"]["cycle_start"], "amount": 500, "from_user": "user_2", "to_user": "user_1", "date": days[-1], "notes": "mahsup"})
+    # Sunucu borcu aşan mahsuplaşmayı reddeder: tutar ve yön o anki borca göre seçilir
+    net = ledger()["summary"]["settlement"]["net_balance"]
+    if abs(net) >= 0.01:
+        debtor, creditor = ("user_2", "user_1") if net > 0 else ("user_1", "user_2")
+        call("POST", "/api/settlements", {"cycle_start": base["summary"]["cycle_start"], "amount": min(500, round(abs(net), 2)), "from_user": debtor, "to_user": creditor, "date": days[-1], "notes": "mahsup"})
     after_add = verify("ekleme sonrası")
     n_added = len(after_add["ledger"]["expenses"]) - n0
 
