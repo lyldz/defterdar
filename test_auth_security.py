@@ -26,8 +26,6 @@ class PinAuthenticationSecurityTests(unittest.TestCase):
             patch.object(storage, "BACKUPS_DIR", self.backups_dir),
             patch.object(storage, "CLOSINGS_DIR", self.closings_dir),
             patch.object(storage, "UPLOADS_DIR", self.uploads_dir),
-            patch.object(defterdar_app, "DATA_FILE", self.data_file),
-            patch.object(defterdar_app, "CLOSINGS_DIR", self.closings_dir),
             patch.object(defterdar_app, "UPLOADS_DIR", self.uploads_dir),
             patch.object(defterdar_app, "PIN_LOGIN_MAX_ATTEMPTS", 3),
             patch.object(defterdar_app, "PIN_LOGIN_LOCKOUT_SECONDS", 1),

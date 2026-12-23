@@ -49,6 +49,7 @@ import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isDateInCycle
 import com.example.defterdar.ui.motion.SheetSpringEnter
 import com.example.defterdar.ui.motion.SwipeableTransactionRow
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -69,9 +70,6 @@ private data class IncomeDetailTarget(
     val onEdit: () -> Unit,
     val onDelete: () -> Unit
 )
-
-private fun plainNumber(x: Double): String =
-    java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
 
 /**
  * İşlemler → Gelirler:

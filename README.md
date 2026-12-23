@@ -11,7 +11,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
-![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v101.18-1F2A44)
+![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v101.26-1F2A44)
 
 </div>
 
@@ -66,9 +66,8 @@ Sistem iki parçadan oluşur:
 ### Yedekleme
 - Günlük otomatik yerel yedek
 - Ayarları JSON olarak dışa/içe aktarma ve varsayılanlara sıfırlama
-- Defteri tek dokunuşla özel GitHub deposuna gönderme
 
-Defter dosyası bozulursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` yalnızca doğrulamadan geçen, geri yüklenebilir günlük yedekleri listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır. O günün yedeği bozuksa sonraki kayıtta kenara alınıp sağlam defterden yeniden yazılır; yedek hiç yazılamazsa kayıt `503` ile reddedilir.
+Defter dosyası bozulursa veya yedekleri dururken kaybolursa API `503` ile yazma işlemlerini durdurur. `GET /api/recovery` yalnızca doğrulamadan geçen, geri yüklenebilir günlük yedekleri listeler; `POST /api/recovery/restore` isteğinde `backup_name` ve yedekteki 1. kullanıcının PIN'i gönderilerek doğrulanmış yedek geri yüklenebilir. Geri yükleme öncesi bozuk dosya da ayrı bir kurtarma kopyası olarak saklanır ve oturumlar kapatılır. O günün yedeği bozuksa sonraki kayıtta kenara alınıp sağlam defterden yeniden yazılır; yedek hiç yazılamazsa kayıt `503` ile reddedilir.
 
 ## Teknoloji Yığını ve Mimari
 
@@ -99,7 +98,7 @@ flowchart LR
     end
 
     API -- "REST, oturum çerezi" --> APP
-    APP -- "yedekleme ve sürüm / APK" --> GH["GitHub"]
+    APP -- "sürüm / APK" --> GH["GitHub"]
     APP -- "canlı kurlar" --> RATES["Kur servisleri"]
 ```
 
@@ -128,7 +127,7 @@ defterdar/
 | Sunucu işletim sistemi | Linux / Unix benzeri (`app.py`, `pwd` modülünü kullanır) |
 | Python | 3.12 (CI'da kullanılan sürüm) |
 | Tesseract OCR | Türkçe (`tur`) dil paketiyle |
-| Git | GitHub yedekleme için |
+| Git | Güncelleme deposunu `origin` adresinden bulmak için |
 | JDK | 17 (yalnızca APK derlemek için) |
 | Android SDK | `compileSdk` 36 (yalnızca APK derlemek için) |
 | Telefon | Android 7.0 (API 24) veya üzeri |
@@ -142,8 +141,8 @@ sudo apt install tesseract-ocr tesseract-ocr-tur
 ```
 
 ```bash
-gh repo clone lyldz/defterdar-app
-cd defterdar-app
+gh repo clone lyldz/defterdar
+cd defterdar
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8765
@@ -219,10 +218,6 @@ GitHub Actions'ta anahtar deposu `DEFTERDAR_KEYSTORE_B64` gizli değişkeninden 
 
 Ayarlar ekranına üst çubuktaki dişli simgesinden ulaşılır: kullanıcılar ve PIN'ler, tema, dönem başlangıcı, OCR seçenekleri, kategoriler ve yedekleme.
 
-### GitHub yedekleme
-
-**Private GitHub'a Yedekle** düğmesi `data/defterdar.json` ve `data/closings/` yollarını commit'leyip `origin` deposunun `main` dalına gönderir. Bunun için sunucudaki depo kopyasının `main` dalında ve push yetkili olması gerekir (kimlik doğrulama için `gh auth login`).
-
 > [!CAUTION]
 > Defter ve yüklenen fişler gerçek finansal veri içerir. Depoyu herkese açık yapmayın.
 
@@ -244,7 +239,7 @@ python3 tests/e2e_api_stress.py http://127.0.0.1:8799 <test-pin>
 
 ### Yayınlama
 
-`.github/workflows/android.yml`, `main` dalına push, `v*` etiketi veya elle tetikleme ile testleri çalıştırır. İmza sırları tanımlıysa imzalı release APK derler ve `v*` etiketinde GitHub Release yayınlar; tanımlı değilse yalnızca debug APK derler, Release yayınlamaz. `.github/workflows/e2e.yml` ise API stres testini ve emülatör arayüz testini çalıştırır.
+`.github/workflows/android.yml`, `main` dalına push, `v*` etiketi veya elle tetikleme ile testleri çalıştırır. İmza sırları tanımlıysa imzalı release APK derler ve `v*` etiketinde GitHub Release yayınlar; tanımlı değilse yalnızca debug APK derler, Release yayınlamaz. `.github/workflows/android-e2e.yml` ise API stres testini ve emülatör arayüz testini çalıştırır.
 
 ## Lisans
 

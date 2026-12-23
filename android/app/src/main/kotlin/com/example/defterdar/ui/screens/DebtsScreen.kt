@@ -1,5 +1,6 @@
 package com.example.defterdar.ui.screens
 
+import com.example.defterdar.data.DefterdarApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,10 @@ import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.SettlementBalance
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.isMoneyAsset
+import com.example.defterdar.ui.parseQuantity
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -64,13 +69,13 @@ import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private data class PayTarget(
     val id: String,
     val title: String,
     val unitLabel: String,
-    val isCreditCard: Boolean
+    val isCreditCard: Boolean,
+    val isMoney: Boolean = true
 )
 
 private data class DebtDeleteTarget(
@@ -84,9 +89,6 @@ private data class DebtEditTarget(
     val path: String,
     val fields: List<EditField>
 )
-
-private fun plainDebtNum(x: Double): String =
-    java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
 
 /**
  * Ödemeler → Borçlar:
@@ -105,6 +107,7 @@ fun DebtsScreen(
     onPayCreditCard: suspend (String, Double, String) -> Boolean,
     onDeleteCreditCard: (String) -> Unit,
     onAddDebtClick: () -> Unit,
+    onAddCardClick: () -> Unit,
     onEditRecord: suspend (String, Map<String, Any>) -> Boolean,
     onAddSettlement: suspend (String, Double, String, String, String) -> Boolean = { _, _, _, _, _ -> false }
 ) {
@@ -226,7 +229,8 @@ fun DebtsScreen(
                                                 id = h.id,
                                                 title = "${h.creditor} — Borç Ödemesi",
                                                 unitLabel = "Ödenen Miktar (${assetDisplayName(h.assetType)})",
-                                                isCreditCard = false
+                                                isCreditCard = false,
+                                                isMoney = isMoneyAsset(h.assetType)
                                             )
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Accent),
@@ -243,7 +247,7 @@ fun DebtsScreen(
                                             "/api/hand-debts/${h.id}",
                                             listOf(
                                                 EditField("creditor", "Alacaklı", h.creditor),
-                                                EditField("borrowed_amount", "Borç Miktarı", plainDebtNum(h.originalAmount), EditKind.MONEY),
+                                                EditField("borrowed_amount", "Borç Miktarı", plainNumber(h.originalAmount), if (isMoneyAsset(h.assetType)) EditKind.MONEY else EditKind.QUANTITY),
                                                 EditField("borrow_date", "Alış Tarihi", h.borrowDate, EditKind.DATE),
                                                 EditField("notes", "Not", h.notes)
                                             )
@@ -292,7 +296,7 @@ fun DebtsScreen(
                 SectionHeader(
                     title = "Kredi Kartları (${snapshot.creditCards.size})",
                     actionText = "+ Ekle",
-                    onActionClick = onAddDebtClick
+                    onActionClick = onAddCardClick
                 )
             }
             if (snapshot.creditCards.isEmpty()) {
@@ -391,9 +395,9 @@ fun DebtsScreen(
                                             listOf(
                                                 EditField("bank_name", "Banka", c.bankName),
                                                 EditField("card_name", "Kart Adı / Dönem", c.cardName),
-                                                EditField("statement_debt", "Dönem Borcu", plainDebtNum(c.statementDebt), EditKind.MONEY),
+                                                EditField("statement_debt", "Dönem Borcu", plainNumber(c.statementDebt), EditKind.MONEY),
                                                 EditField("new_statement", "Yeni ekstre (önceki ödemeler kapansın)", "false", EditKind.CHECK),
-                                                EditField("min_payment", "Asgari", plainDebtNum(c.minPayment), EditKind.MONEY),
+                                                EditField("min_payment", "Asgari", plainNumber(c.minPayment), EditKind.MONEY),
                                                 EditField("due_date", "Son Ödeme", c.dueDate, EditKind.DATE)
                                             )
                                         )
@@ -530,11 +534,12 @@ fun DebtsScreen(
                 if (err.isNotBlank()) Text(err, style = DefterdarType.Caption, color = DefterdarColors.Danger)
                 Button(
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        val amt = (if (target.isMoney) parseMoney(amountStr) else parseQuantity(amountStr)) ?: 0.0
                         if (amt <= 0.0) { err = "Geçerli bir tutar girin."; return@Button }
                         if (!isValidIsoDate(dateStr)) { err = "Tarih YYYY-AA-GG formatında olmalı."; return@Button }
+                        if (saving) return@Button
+                        saving = true
                         scope.launch {
-                            saving = true
                             val ok = if (target.isCreditCard) {
                                 onPayCreditCard(target.id, amt, dateStr.trim())
                             } else {
@@ -545,7 +550,7 @@ fun DebtsScreen(
                                 val rateMissing = !target.isCreditCard &&
                                     snapshot.handDebts.any { it.id == target.id && it.rateMissing }
                                 err = if (rateMissing) "Bu varlık için kur girilmemiş. Önce Kurlar bölümünden kuru girin."
-                                else "Ödeme kaydedilemedi."
+                                else DefterdarApi.errorOr("Ödeme kaydedilemedi.")
                             }
                         }
                     },
@@ -633,20 +638,21 @@ fun DebtsScreen(
                 if (err.isNotBlank()) Text(err, style = DefterdarType.Caption, color = DefterdarColors.Danger)
                 Button(
                     onClick = {
-                        val amt = amtStr.trim().replace(",", ".").toDoubleOrNull()
+                        val amt = parseMoney(amtStr)
                         if (amt == null || amt <= 0.0) {
                             err = "Geçerli bir tutar girin."
                             return@Button
                         }
+                        if (saving) return@Button
+                        saving = true
                         scope.launch {
-                            saving = true
                             val ok = onAddSettlement(
                                 snapshot.cycleStart, amt, notesStr.trim(),
                                 (settleDirection ?: (SettlementBalance.FROM_USER_2 to SettlementBalance.FROM_USER_1)).first,
                                 (settleDirection ?: (SettlementBalance.FROM_USER_2 to SettlementBalance.FROM_USER_1)).second
                             )
                             saving = false
-                            if (ok) showSettlementSheet = false else err = "Mahsuplaşma kaydedilemedi."
+                            if (ok) showSettlementSheet = false else err = DefterdarApi.errorOr("Mahsuplaşma kaydedilemedi.")
                         }
                     },
                     enabled = !saving,

@@ -32,6 +32,7 @@ class AddSheetDraft {
     var showReceiptScanner by mutableStateOf(false)
     var defaultsInitialized by mutableStateOf(false)
     var isSaving by mutableStateOf(false)
+    private var defaultDay = todayIso()
 
     // Harcama taslağı
     var expenseDate by mutableStateOf(todayIso())
@@ -91,7 +92,21 @@ class AddSheetDraft {
     var cardMinAmount by mutableStateOf("")
     var cardDueDate by mutableStateOf(todayIso())
 
+    /** Uygulama gece açık kaldıysa elle değiştirilmemiş tarihleri bugüne taşır. */
+    fun rollDefaultDates(today: String = todayIso()) {
+        val old = defaultDay
+        if (today == old) return
+        if (expenseDate == old) expenseDate = today
+        if (parsedDate == old && parsedResult == null) parsedDate = today
+        if (incomeDate == old) incomeDate = today
+        if (billDate == old) billDate = today
+        if (cardDueDate == old) cardDueDate = today
+        if (aidatMonth == old.take(7)) aidatMonth = today.take(7)
+        defaultDay = today
+    }
+
     fun ensureDefaults(snapshot: LedgerSnapshot) {
+        rollDefaultDates()
         if (!defaultsInitialized) {
             expenseIsSahsi = snapshot.settings.defaultExpenseScope == "sahsi"
             expenseIsNakit = snapshot.settings.defaultPaymentMethod != "Kredi Kartı"
@@ -102,12 +117,12 @@ class AddSheetDraft {
             defaultsInitialized = true
         }
         if (incomeCategory.isBlank()) {
-            incomeCategory = snapshot.incomeCategories
+            incomeCategory = snapshot.pickableIncomeCategories
                 .firstOrNull { !it.startsWith("Maaş") }
                 ?: "Diğer Gelir"
         }
         if (deductionCategory.isBlank()) {
-            deductionCategory = snapshot.deductionCategories.firstOrNull() ?: "Banka Kesintisi / Masraf"
+            deductionCategory = snapshot.pickableDeductionCategories.firstOrNull() ?: "Banka Kesintisi / Masraf"
         }
     }
 
@@ -128,10 +143,12 @@ class AddSheetDraft {
             }
             3 -> {
                 activeKind = AddEntryKind.INCOME
+                if (incomeSub == 2) incomeSub = 0 // "Gelir + Ekle" kesinti sekmesinde açılmasın
                 showReceiptScanner = false
             }
-            4 -> {
+            4, 6 -> {
                 activeKind = AddEntryKind.DEBT
+                debtSub = if (mode == 6) 1 else 0
                 showReceiptScanner = false
             }
             5 -> {
@@ -187,6 +204,7 @@ class AddSheetDraft {
         showReceiptScanner = false
         defaultsInitialized = false
         isSaving = false
+        defaultDay = todayIso()
 
         expenseDate = todayIso()
         expenseAmount = ""

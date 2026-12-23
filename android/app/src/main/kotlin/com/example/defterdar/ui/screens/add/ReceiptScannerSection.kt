@@ -53,6 +53,8 @@ import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isReasonableReceiptDate
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.sanitizeReceiptDate
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
@@ -398,7 +400,7 @@ fun ReceiptScannerSection(
 
             Button(
                 onClick = {
-                    if (isSaving || draft.parsedItems.isEmpty()) return@Button
+                    if (draft.isSaving || draft.parsedItems.isEmpty()) return@Button
                     val cleanDate = draft.parsedDate.trim().ifBlank { todayIso() }
                     if (!isValidIsoDate(cleanDate)) {
                         draft.parseError = "Geçerli bir tarih seçin (YYYY-AA-GG)."
@@ -408,8 +410,8 @@ fun ReceiptScannerSection(
                         draft.parseError = "Gelecekteki veya mantıksız bir fiş tarihi kaydedilemez; lütfen tarihi düzeltin."
                         return@Button
                     }
+                    draft.isSaving = true
                     saveScope.launch {
-                        draft.isSaving = true
                         draft.parseError = ""
                         val res = DefterdarApi.saveBulkReceipt(
                             date = cleanDate,
@@ -445,7 +447,7 @@ fun ReceiptScannerSection(
     if (editIdx != null && editIdx in draft.parsedItems.indices) {
         val target = draft.parsedItems[editIdx]
         var nameDraft by remember(editIdx, draft.previewVersion) { mutableStateOf(target.optString("item_name", "")) }
-        var priceDraft by remember(editIdx, draft.previewVersion) { mutableStateOf(target.optDouble("total_price", 0.0).toString()) }
+        var priceDraft by remember(editIdx, draft.previewVersion) { mutableStateOf(plainNumber(target.optDouble("total_price", 0.0))) }
         AlertDialog(
             onDismissRequest = { editingOcrIdx = null },
             containerColor = DefterdarColors.SurfaceCard,
@@ -474,7 +476,7 @@ fun ReceiptScannerSection(
             confirmButton = {
                 Button(
                     onClick = {
-                        val p = priceDraft.trim().replace(",", ".").toDoubleOrNull()
+                        val p = parseMoney(priceDraft)
                         if (nameDraft.isNotBlank() && p != null) {
                             target.put("item_name", nameDraft.trim())
                             target.put("total_price", p)
@@ -522,7 +524,7 @@ fun ReceiptScannerSection(
             confirmButton = {
                 Button(
                     onClick = {
-                        val p = newPrice.trim().replace(",", ".").toDoubleOrNull()
+                        val p = parseMoney(newPrice)
                         if (newName.isNotBlank() && p != null && p != 0.0) {
                             val obj = JSONObject()
                                 .put("date", sanitizeReceiptDate(draft.parsedDate, todayIso()))

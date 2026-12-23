@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 from fastapi import HTTPException, Response, UploadFile
 
-import accounting
 import app as defterdar_app
 import storage
 from PIL import Image
@@ -32,8 +31,6 @@ class User2PermissionsTests(unittest.TestCase):
             patch.object(storage, "BACKUPS_DIR", self.backups_dir),
             patch.object(storage, "CLOSINGS_DIR", self.closings_dir),
             patch.object(storage, "UPLOADS_DIR", self.uploads_dir),
-            patch.object(defterdar_app, "DATA_FILE", self.data_file),
-            patch.object(defterdar_app, "CLOSINGS_DIR", self.closings_dir),
             patch.object(defterdar_app, "UPLOADS_DIR", self.uploads_dir),
         ]
         for p in self.patchers:
@@ -523,13 +520,12 @@ class User2PermissionsTests(unittest.TestCase):
             ("PUT /api/aidat", lambda: defterdar_app.update_aidat(seeded["aidat"]["id"], defterdar_app.AidatUpdate(amount=1.0), user_id="user_2")),
             ("DELETE /api/aidat", lambda: defterdar_app.delete_aidat(seeded["aidat"]["id"], user_id="user_2")),
             ("POST /api/settlements", lambda: defterdar_app.add_settlement(defterdar_app.SettlementCreate(cycle_start=self.today, amount=50.0), user_id="user_2")),
-            # Kategoriler & özel kayıtlar & GitHub yedek
+            # Kategoriler & özel kayıtlar
             ("POST /api/categories", lambda: defterdar_app.add_category_or_tab(defterdar_app.CategoryAddInput(group="expenses", name="Yeni"), user_id="user_2")),
             ("PUT /api/categories/reorder", lambda: defterdar_app.reorder_categories(defterdar_app.CategoryReorderInput(group="expenses", categories=["Market"]), user_id="user_2")),
             ("POST /api/categories/toggle-hide", lambda: defterdar_app.toggle_hide_category(defterdar_app.CategoryAddInput(group="expenses", name="Market"), user_id="user_2")),
             ("POST /api/custom-entries", lambda: defterdar_app.add_custom_entry(defterdar_app.CustomEntryCreate(tab_name="Özel", date=self.today, title="X", amount=10.0), user_id="user_2")),
             ("DELETE /api/custom-entries", lambda: defterdar_app.delete_custom_entry(seeded["cst"]["id"], user_id="user_2")),
-            ("POST /api/github-sync", lambda: defterdar_app.sync_to_github(user_id="user_2")),
         ]
 
         for label, fn in calls:
@@ -641,7 +637,6 @@ class User2PermissionsTests(unittest.TestCase):
             ("POST", "/api/categories/toggle-hide"),
             ("POST", "/api/custom-entries"),
             ("DELETE", "/api/custom-entries/{entry_id}"),
-            ("POST", "/api/github-sync"),
         }
         registered = set()
         for route in defterdar_app.app.routes:

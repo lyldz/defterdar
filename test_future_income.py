@@ -1,4 +1,4 @@
-"""Tarihi gelmemiş gelir, tarihi gelene kadar kalan paraya katılmaz (#44)."""
+"""Tarihi gelmemiş gelir, gider ve kesinti, günü gelene kadar kalan paraya işlenmez (#44)."""
 import unittest
 from datetime import datetime
 from unittest.mock import patch
@@ -39,6 +39,14 @@ class FutureIncomeTests(unittest.TestCase):
         ledger = self._ledger([{"id": "b", "date": "2027-03-01", "amount": 1000.0}])
         self.assertEqual(self._wallet(ledger, datetime(2027, 2, 28, 23))[0]["wallet_balance"], 100.0)
         self.assertEqual(self._wallet(ledger, datetime(2027, 3, 1, 0, 5))[0]["wallet_balance"], 1100.0)
+
+    def test_future_cash_expense_and_deduction_wait_for_their_date(self):
+        ledger = self._ledger([])
+        ledger["expenses"] = [{"id": "e", "date": "2027-03-01", "total_price": 30.0, "payment_method": "Nakit"}]
+        ledger["bank_deductions"] = [{"id": "d", "date": "2027-03-01", "amount": 20.0}]
+        before = self._wallet(ledger, datetime(2027, 2, 28, 23))[0]
+        self.assertEqual((before["wallet_balance"], before["total_cash_outflow"]), (100.0, 0.0))
+        self.assertEqual(self._wallet(ledger, datetime(2027, 3, 1, 0, 5))[0]["wallet_balance"], 50.0)
 
     def test_total_income_field_still_lists_all_incomes(self):
         ledger = self._ledger([{"id": "b", "date": "2027-03-01", "amount": 1000.0}])

@@ -44,6 +44,7 @@ import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -292,7 +293,7 @@ fun BillsScreen(
         EditRecordSheet(
             title = "${a.monthLabel} Düzenle",
             fields = listOf(
-                EditField("amount", "Tutar", java.math.BigDecimal.valueOf(a.amount).stripTrailingZeros().toPlainString(), EditKind.MONEY),
+                EditField("amount", "Tutar", plainNumber(a.amount), EditKind.MONEY),
                 EditField("notes", "Not", a.notes)
             ),
             onDismiss = { editingAidat = null }

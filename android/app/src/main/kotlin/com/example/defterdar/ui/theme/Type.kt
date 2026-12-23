@@ -42,8 +42,6 @@ object DefterdarType {
         lineHeight = 22.sp
     )
 
-    val BodyMedium = Body.copy(fontWeight = FontWeight.Medium)
-
     val BodyStrong = Body.copy(fontWeight = FontWeight.SemiBold)
 
     val Caption = TextStyle(
@@ -75,16 +73,4 @@ val Typography = Typography(
     labelLarge = DefterdarType.BodyStrong,
     labelMedium = DefterdarType.Caption,
     labelSmall = DefterdarType.Caption
-)
-
-/** Tüm parasal tutarlarda hizalı rakam (tabular-nums) görünümü için yardımcı stil. */
-fun moneyStyle(
-    sizeSp: Int = DefterdarType.BodySp,
-    weight: FontWeight = FontWeight.Bold
-): TextStyle = TextStyle(
-    fontFamily = FontFamily.Default,
-    fontWeight = weight,
-    fontSize = sizeSp.sp,
-    letterSpacing = if (sizeSp >= DefterdarType.AmountSp) (-0.5).sp else (-0.2).sp,
-    fontFeatureSettings = "tnum"
 )

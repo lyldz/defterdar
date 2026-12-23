@@ -27,6 +27,47 @@ fun formatMoney(amount: Double, privacyMode: Boolean, currency: String = "TRY"):
     return "${nf.format(amount)} $sym"
 }
 
+private const val MAX_AMOUNT = 1_000_000_000_000.0
+private val plainNumberRegex = Regex("""^-?(\d+\.?\d*|\.\d+)$""")
+private val dotGroupedRegex = Regex("""^-?[1-9]\d{0,2}(\.\d{3})+$""")
+private val commaGroupedRegex = Regex("""^-?[1-9]\d{0,2}(,\d{3})+$""")
+
+/**
+ * Elle yazılan para tutarını okur; okunamayan metin için null döner (sessizce 0 sayılmaz).
+ *
+ * Virgül ve nokta birlikteyse sondaki kuruş ayracıdır: "1.250,50" ve "1,250.50" = 1250,50.
+ * Yalnız nokta varsa ve üçlü gruplanmışsa binlik ayraçtır: "1.250" = 1250; "12.50" = 12,50.
+ */
+fun parseMoney(raw: String): Double? = parseNumber(raw, dotGroupsAreThousands = true)
+
+/** Gram, adet, kilo gibi miktarlar: "1.250" = 1,25 (üç ondalık basamak burada olağandır). */
+fun parseQuantity(raw: String): Double? = parseNumber(raw, dotGroupsAreThousands = false)
+
+/** İsteğe bağlı tutar kutusu: boş = 0, okunamayan = null. */
+fun parseOptionalMoney(raw: String): Double? = if (raw.isBlank()) 0.0 else parseMoney(raw)
+
+private fun parseNumber(raw: String, dotGroupsAreThousands: Boolean): Double? {
+    val s = raw.filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }
+    val comma = s.lastIndexOf(',')
+    val dot = s.lastIndexOf('.')
+    val plain = when {
+        comma >= 0 && dot >= 0 -> {
+            val decimalAt = maxOf(comma, dot)
+            val whole = s.substring(0, decimalAt)
+            val grouped = if (comma > dot) dotGroupedRegex else commaGroupedRegex
+            if (!grouped.matches(whole)) return null
+            whole.replace(".", "").replace(",", "") + "." + s.substring(decimalAt + 1)
+        }
+        dot >= 0 && dotGroupsAreThousands && dotGroupedRegex.matches(s) -> s.replace(".", "")
+        else -> s.replace(',', '.')
+    }
+    if (!plainNumberRegex.matches(plain)) return null
+    return plain.toDoubleOrNull()?.takeIf { kotlin.math.abs(it) <= MAX_AMOUNT }
+}
+
+/** Düzenleme kutusuna yazılacak sade sayı: 1250.0 -> "1250", 12500000.0 -> "12500000". */
+fun plainNumber(x: Double): String = java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
+
 fun isValidIsoDate(raw: String): Boolean {
     val clean = raw.trim()
     if (!isoDateRegex.matches(clean)) return false
@@ -98,3 +139,6 @@ fun assetDisplayName(assetType: String): String = when (assetType) {
     "TRY" -> "TL"
     else -> assetType
 }
+
+/** TL ve döviz tutarı para gibi okunur ("1.250" = 1250); altın miktarı ondalıklıdır. */
+fun isMoneyAsset(assetType: String): Boolean = assetType.uppercase() in setOf("TRY", "USD", "EUR")

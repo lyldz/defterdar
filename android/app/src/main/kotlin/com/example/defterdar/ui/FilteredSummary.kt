@@ -51,13 +51,11 @@ fun computeExpenseFilterSummary(
     cycleStart: String = "",
     cycleEnd: String = ""
 ): ExpenseFilterSummary {
-    val label = when {
-        !selectedGroupName.isNullOrBlank() -> selectedGroupName
-        scopeFilter == "ortak" -> "Ortak Ev"
-        scopeFilter == "sahsi" -> "Şahsi"
-        onlyWithPhoto -> "Fotoğraflı"
-        else -> "Tümü"
-    }
+    val label = listOfNotNull(
+        selectedGroupName?.takeIf { it.isNotBlank() },
+        when (scopeFilter) { "ortak" -> "Ortak Ev"; "sahsi" -> "Şahsi"; else -> null },
+        "Fotoğraflı".takeIf { onlyWithPhoto }
+    ).joinToString(" · ").ifEmpty { "Tümü" }
     val scoped = cycleStart.isNotBlank() && cycleEnd.isNotBlank()
     val inRange = items.filter { item ->
         val matchScope = scopeFilter.isEmpty() || item.expenseScope == scopeFilter

@@ -79,7 +79,7 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.26"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v101.27"; fi
           if [ "$SIGNED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
           else
@@ -105,13 +105,13 @@ jobs:
         with:
           name: "Defterdar ${{ github.ref_name }}"
           body: |
-            Hesap doğruluğu düzeltmeleri. Üstüne kurulur.
+            Uygulama denetimi düzeltmeleri. Üstüne kurulur; sunucuyu da güncelleyin.
 
-            - Kredi kartına yeni ekstre girilince önceki ekstrenin ödemeleri yeni borçtan düşmüyor; kasadaki para değişmiyor.
-            - Kapanmış dönemin özeti, geçmişe dokunan tüm işlemlerden sonra güncelleniyor (banka kesintisi, aidat düzenleme/silme dahil).
-            - "2026-12-5" gibi sıfırsız tarihler ve saatli tarihler doğru döneme düşüyor; eski kayıtlar düzeltilerek okunuyor.
-            - Kuru girilmemiş altın/döviz borcu artık 1 TL/birim sayılmıyor; "Kur girilmedi" uyarısı çıkıyor ve kursuz ödeme sessizce kaybolmuyor.
-            - "Kim ödedi" yalnız tanımlı kullanıcılardan biri olabiliyor; mahsuplaşma tutarı kalan borcu aşamıyor.
-            - Önceki sürümdeki düzeltmeler aynen duruyor.
+            - 4 haneden uzun PIN girilebiliyor. Güncellemeden sonraki ilk girişte ✓ tuşuna basın.
+            - Dolar/avro borcunda "1.250" artık 1250 okunuyor.
+            - İleri tarihli nakit gider ve kesinti cüzdandan günü gelince düşüyor.
+            - Hata olunca sunucunun açıklaması görünüyor; sessizce başarısız olan düğmeler düzeltildi.
+            - Gizlenen kategoriler formlarda çıkmıyor; silme ve içe aktarma onay istiyor.
+            - GitHub'a yedekleme ile etkisiz "Borç Sekmesi" ve "Bildirim (ms)" ayarları kaldırıldı.
           files: defterdar-*.apk
           make_latest: true

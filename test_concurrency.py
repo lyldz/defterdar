@@ -34,8 +34,6 @@ class LedgerConcurrencyTests(unittest.TestCase):
             patch.object(storage, "BACKUPS_DIR", self.backups_dir),
             patch.object(storage, "CLOSINGS_DIR", self.closings_dir),
             patch.object(storage, "UPLOADS_DIR", self.uploads_dir),
-            patch.object(defterdar_app, "DATA_FILE", self.data_file),
-            patch.object(defterdar_app, "CLOSINGS_DIR", self.closings_dir),
             patch.object(defterdar_app, "UPLOADS_DIR", self.uploads_dir),
         ]
         for p in self.patchers:
@@ -520,49 +518,6 @@ class LedgerConcurrencyTests(unittest.TestCase):
         parsed = asyncio.run(scenario())
         self.assertEqual(parsed["item_count"], 1)
         self.assertEqual(len(storage.load_ledger()["expenses"]), 1)
-
-    def test_sync_to_github_locks_working_tree_ops_but_not_network_ops(self):
-        """sync_to_github add/commit ve rebase sırasında kilidi tutmalı; fetch/push sırasında tutmamalı."""
-        observed: dict[str, bool] = {}
-
-        def is_lock_held_by_other_thread() -> bool:
-            acquired = [False]
-
-            def probe():
-                got = storage._FILE_LOCK.acquire(blocking=False)
-                if got:
-                    acquired[0] = True
-                    storage._FILE_LOCK.release()
-
-            t = threading.Thread(target=probe)
-            t.start()
-            t.join(timeout=2.0)
-            return not acquired[0]
-
-        class _FakeProc:
-            def __init__(self, stdout=""):
-                self.stdout = stdout
-                self.stderr = ""
-                self.returncode = 0
-
-        def fake_run_git(args, timeout=30):
-            cmd = args[0]
-            observed[cmd] = is_lock_held_by_other_thread()
-            if cmd == "diff":
-                return _FakeProc("data/defterdar.json\n")
-            if cmd == "rev-list":
-                return _FakeProc("1\n")
-            return _FakeProc("")
-
-        with patch.object(defterdar_app, "_run_git", side_effect=fake_run_git):
-            res = defterdar_app.sync_to_github(user_id="user_1")
-
-        self.assertEqual(res["status"], "ok")
-        self.assertTrue(observed.get("add"), "git add sırasında defter kilidi tutulmalı")
-        self.assertTrue(observed.get("commit"), "git commit sırasında defter kilidi tutulmalı")
-        self.assertTrue(observed.get("rebase"), "git rebase --autostash sırasında defter kilidi tutulmalı")
-        self.assertFalse(observed.get("fetch"), "git fetch (ağ) sırasında defter kilidi tutulmamalı")
-        self.assertFalse(observed.get("push"), "git push (ağ) sırasında defter kilidi tutulmamalı")
 
 
 if __name__ == "__main__":

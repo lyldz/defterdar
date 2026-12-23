@@ -78,9 +78,6 @@ import com.example.defterdar.update.UpdatePhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 internal suspend fun repeatCycleCheckWhileStarted(lifecycle: Lifecycle, check: () -> Unit) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -218,6 +215,7 @@ fun DefterdarApp(
     LaunchedEffect(ui.entryModeVersion) {
         if (ui.entryModeVersion > 0) {
             addDraft.applyEntryMode(ui.initialEntryMode)
+            vm.consumeEntryMode()
         }
     }
 
@@ -235,7 +233,7 @@ fun DefterdarApp(
         topBar = {
             DefterdarTopBar(
                 cycleLabel = ui.snapshot.cycleLabel,
-                hasMultipleCycles = ui.snapshot.availableCycles.isNotEmpty(),
+                hasMultipleCycles = ui.snapshot.availableCycles.size > 1,
                 privacyMode = ui.privacyMode,
                 onCycleClick = { showCycleSheet = true },
                 onTogglePrivacy = { vm.togglePrivacy() },
@@ -302,6 +300,7 @@ fun DefterdarApp(
                                 onOpenAnalysis = { vm.selectTransactionsSubTab(2) },
                                 onOpenBills = { vm.selectPaymentsSubTab(0) },
                                 onOpenDebts = { vm.selectPaymentsSubTab(1) },
+                                onAddTasOcagi = { vm.openEntryWithMode(1) },
                                 dismissedClosingCycleEnd = ui.dismissedClosingCycleEnd,
                                 onDismissClosing = { vm.dismissClosingBanner() }
                             )
@@ -314,6 +313,7 @@ fun DefterdarApp(
                                         snapshot = ui.snapshot,
                                         privacyMode = ui.privacyMode,
                                         initialScopeFilter = ui.initialExpenseScopeFilter,
+                                        onScopeFilterConsumed = vm::consumeExpenseScopeFilter,
                                         isRefreshing = ui.isRefreshing,
                                         onRefresh = { vm.refreshLedger(isPullRefresh = true) },
                                         onToggleScope = { id ->
@@ -322,7 +322,7 @@ fun DefterdarApp(
                                                     showFeedback("Ortak / Şahsi kapsamı güncellendi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Bu kalem kilitli veya değiştirilemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Bu kalem kilitli veya değiştirilemedi."))
                                                 }
                                             }
                                         },
@@ -332,7 +332,7 @@ fun DefterdarApp(
                                                 showFeedback("Harcama güncellendi.")
                                                 vm.refreshLedger()
                                             } else {
-                                                showFeedback("Harcama güncellenemedi.")
+                                                showFeedback(DefterdarApi.errorOr("Harcama güncellenemedi."))
                                             }
                                             ok
                                         },
@@ -342,7 +342,7 @@ fun DefterdarApp(
                                                     showFeedback("Harcama silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Harcama silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Harcama silinemedi."))
                                                 }
                                             }
                                         },
@@ -363,7 +363,7 @@ fun DefterdarApp(
                                                     showFeedback("Gelir kaydı silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Gelir kaydı silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Gelir kaydı silinemedi."))
                                                 }
                                             }
                                         },
@@ -373,7 +373,7 @@ fun DefterdarApp(
                                                     showFeedback("Banka kesintisi silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Banka kesintisi silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Banka kesintisi silinemedi."))
                                                 }
                                             }
                                         }
@@ -402,7 +402,7 @@ fun DefterdarApp(
                                                     showFeedback("Aidat ödendi olarak işlendi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Aidat ödenemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Aidat ödenemedi."))
                                                 }
                                             }
                                         },
@@ -412,7 +412,7 @@ fun DefterdarApp(
                                                     showFeedback("Aidat kaydı silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Aidat kaydı silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Aidat kaydı silinemedi."))
                                                 }
                                             }
                                         },
@@ -437,7 +437,7 @@ fun DefterdarApp(
                                                     showFeedback("Borç kaydı silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Borç kaydı silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Borç kaydı silinemedi."))
                                                 }
                                             }
                                         },
@@ -452,11 +452,12 @@ fun DefterdarApp(
                                                     showFeedback("Kart borcu silindi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Kart borcu silinemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Kart borcu silinemedi."))
                                                 }
                                             }
                                         },
                                         onAddDebtClick = { vm.openEntryWithMode(4) },
+                                        onAddCardClick = { vm.openEntryWithMode(6) },
                                         onEditRecord = { path, body -> editRecord(path, body) },
                                         onAddSettlement = { cycleStart, amount, notes, fromUser, toUser ->
                                             val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, fromUser = fromUser, toUser = toUser, notes = notes)
@@ -477,19 +478,19 @@ fun DefterdarApp(
                                         privacyMode = ui.privacyMode,
                                         onCreateGoal = { title, target, current, targetDate ->
                                             val ok = DefterdarApi.createGoal(title, target, current, targetDate)
-                                            showFeedback(if (ok) "Hedef oluşturuldu." else "Hedef oluşturulamadı.")
+                                            showFeedback(if (ok) "Hedef oluşturuldu." else DefterdarApi.errorOr("Hedef oluşturulamadı."))
                                             if (ok) vm.refreshLedger()
                                             ok
                                         },
                                         onAddGoalProgress = { goalId, addAmt ->
                                             val ok = DefterdarApi.addGoalProgress(goalId, addAmt)
-                                            showFeedback(if (ok) "Birikim eklendi." else "Birikim eklenemedi.")
+                                            showFeedback(if (ok) "Birikim eklendi." else DefterdarApi.errorOr("Birikim eklenemedi."))
                                             if (ok) vm.refreshLedger()
                                             ok
                                         },
                                         onDeleteGoal = { goalId ->
                                             val ok = DefterdarApi.deleteGoal(goalId)
-                                            showFeedback(if (ok) "Hedef silindi." else "Hedef silinemedi.")
+                                            showFeedback(if (ok) "Hedef silindi." else DefterdarApi.errorOr("Hedef silinemedi."))
                                             if (ok) vm.refreshLedger()
                                             ok
                                         },
@@ -505,7 +506,7 @@ fun DefterdarApp(
                                         },
                                         onDeleteRecurring = { id ->
                                             val ok = DefterdarApi.deleteRecurring(id)
-                                            showFeedback(if (ok) "Tekrarlayan işlem silindi." else "Silinemedi.")
+                                            showFeedback(if (ok) "Tekrarlayan işlem silindi." else DefterdarApi.errorOr("Silinemedi."))
                                             if (ok) vm.refreshLedger()
                                             ok
                                         }
@@ -541,7 +542,7 @@ fun DefterdarApp(
                                                     showFeedback("Ayarlar kaydedildi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Ayarlar kaydedilemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Ayarlar kaydedilemedi."))
                                                 }
                                             }
                                         },
@@ -551,15 +552,8 @@ fun DefterdarApp(
                                                     showFeedback("\"$name\" kategorisi eklendi.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Kategori eklenemedi.")
+                                                    showFeedback(DefterdarApi.errorOr("Kategori eklenemedi."))
                                                 }
-                                            }
-                                        },
-                                        onSyncGitHub = {
-                                            scope.launch {
-                                                val res = DefterdarApi.syncGitHub()
-                                                res.onSuccess { showFeedback(it) }
-                                                    .onFailure { showFeedback(it.message ?: "GitHub yedeği başarısız.") }
                                             }
                                         },
                                         onReset = {
@@ -568,7 +562,7 @@ fun DefterdarApp(
                                                     showFeedback("Ayarlar varsayılanlara sıfırlandı.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Sıfırlama başarısız.")
+                                                    showFeedback(DefterdarApi.errorOr("Sıfırlama başarısız."))
                                                 }
                                             }
                                         },
@@ -593,7 +587,7 @@ fun DefterdarApp(
                                                     showFeedback("Ayarlar içe aktarıldı.")
                                                     vm.refreshLedger()
                                                 } else {
-                                                    showFeedback("Geçersiz JSON dosyası.")
+                                                    showFeedback(DefterdarApi.errorOr("Geçersiz JSON dosyası."))
                                                 }
                                             }
                                         },

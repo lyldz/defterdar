@@ -1,4 +1,5 @@
 import copy
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -264,7 +265,7 @@ def _compute_cycle_stats(
         dt = e.get("date", "")
         if not (cycle_start <= dt <= cycle_end):
             continue
-        amt = float(e.get("total_price", 0))
+        amt = float(e.get("total_price") or 0)
         scope = e.get("expense_scope", "ortak")
         payer = e.get("paid_by", "user_1")
         if payer not in user_ortak_paid:
@@ -288,8 +289,8 @@ def _compute_cycle_stats(
         if is_bill_expense(e):
             cycle_fatura += amt
 
-    cycle_income = sum(float(i.get("amount", 0)) for i in incomes if cycle_start <= i.get("date", "") <= cycle_end)
-    cycle_deductions = sum(float(d.get("amount", 0)) for d in bank_deductions if cycle_start <= d.get("date", "") <= cycle_end)
+    cycle_income = sum(float(i.get("amount") or 0) for i in incomes if cycle_start <= i.get("date", "") <= cycle_end)
+    cycle_deductions = sum(float(d.get("amount") or 0) for d in bank_deductions if cycle_start <= d.get("date", "") <= cycle_end)
 
     # Settlement between User 1 & User 2 for this cycle
     user_2_enabled = _is_user_2_enabled(users)
@@ -315,7 +316,8 @@ def _compute_cycle_stats(
         settled_u2_to_u1 = 0.0
         settled_u1_to_u2 = 0.0
         for s in settlements:
-            if not isinstance(s, dict) or s.get("cycle_start") != cycle_start:
+            # Kayıt, içine düştüğü döneme sayılır: dönem başlangıç günü sonradan değişse de kaybolmaz.
+            if not isinstance(s, dict) or not (cycle_start <= str(s.get("cycle_start") or "") <= cycle_end):
                 continue
             amt = float(s.get("amount", 0) or 0)
             if amt == 0:
@@ -377,10 +379,14 @@ def _compute_cycle_stats(
 
 
 def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str]) -> None:
-    """Reseal existing closed cycles whose totals may have changed after an expense edit."""
+    """Reseal closed cycles from the earliest affected date onwards.
+
+    Sonraki dönemlerin toplamı değişmese de devreden ve dönem sonu bakiyesi değişir.
+    """
     dates = [d for d in affected_dates if isinstance(d, str) and len(d) == 10]
     if not dates:
         return
+    first_date = min(dates)
 
     normalize_ledger_dates(ledger)
     settings = ledger.get("settings", {})
@@ -399,7 +405,7 @@ def refresh_closing_snapshots(ledger: Dict[str, Any], affected_dates: List[str])
     for closing in load_all_closings():
         cycle_start = closing.get("cycle_start", "")
         cycle_end = closing.get("cycle_end", "")
-        if not cycle_start or not cycle_end or not any(cycle_start <= d <= cycle_end for d in dates):
+        if not cycle_start or not cycle_end or cycle_end < first_date:
             continue
         revised = _compute_cycle_stats(
             expenses, incomes, deductions, cards, hand_debts, settlements, users,
@@ -471,7 +477,7 @@ def compute_summary(
     """
     now = datetime.now()
     today_str = now.strftime("%Y-%m-%d")
-    week_ago_str = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    week_start_str = (now - timedelta(days=6)).strftime("%Y-%m-%d")  # bugün dahil son 7 gün
     month_prefix = now.strftime("%Y-%m")
 
     settings = ledger.get("settings", {})
@@ -540,7 +546,11 @@ def compute_summary(
             opening_balance=opening_balance,
         )
         prev_closing_stats["closed_at"] = f"{cur_start}T00:05:00"
-        seal_missing_closings(ledger, now)
+        try:
+            seal_missing_closings(ledger, now)
+        except OSError:
+            # Kapanış dosyası yazılamadı (ör. disk dolu); defter yine de görüntülensin.
+            logging.getLogger(__name__).exception("Eksik dönem kapanışları yazılamadı")
 
     # Current/selected cycle stats
     cycle_stats = _compute_cycle_stats(
@@ -555,6 +565,7 @@ def compute_summary(
     weekly_expenses = 0.0
     monthly_expenses = 0.0
     cash_debit_expenses_all = 0.0
+    wallet_cash_expenses = 0.0
     credit_card_expenses_all = 0.0
     total_bag_count = 0
     total_bag_cost = 0.0
@@ -585,7 +596,7 @@ def compute_summary(
     vodafone_all_total = 0.0
 
     for e in visible_expenses:
-        amt = float(e.get("total_price", 0))
+        amt = float(e.get("total_price") or 0)
         dt = e.get("date", today_str)
         ym = dt[:7] if len(dt) >= 7 else month_prefix
         cat = e.get("category", "Diğer")
@@ -594,18 +605,20 @@ def compute_summary(
         total_expenses_all += amt
         if dt == today_str:
             daily_expenses += amt
-        if dt >= week_ago_str:
+        if week_start_str <= dt <= today_str:
             weekly_expenses += amt
         if dt.startswith(month_prefix):
             monthly_expenses += amt
 
         if is_cash_or_debit_payment(e.get("payment_method", "Kredi Kartı")):
             cash_debit_expenses_all += amt
+            if dt <= today_str:
+                wallet_cash_expenses += amt
         else:
             credit_card_expenses_all += amt
 
         if e.get("is_bag") or cat == "Poşet & Ambalaj":
-            total_bag_count += int(float(e.get("quantity", 1)))
+            total_bag_count += int(float(e.get("quantity") or 1))
             total_bag_cost += amt
 
         by_category[cat] = round(by_category.get(cat, 0.0) + amt, 2)
@@ -670,7 +683,7 @@ def compute_summary(
 
         if e.get("is_tas_ocagi"):
             try:
-                _, _, rec_cycle_label = get_15_to_14_cycle(datetime.strptime(dt, "%Y-%m-%d"))
+                _, _, rec_cycle_label = get_15_to_14_cycle(datetime.strptime(dt, "%Y-%m-%d"), cycle_start_day=c_day)
             except Exception:
                 rec_cycle_label = cycle_label
             tas_ocagi_all_total = round(tas_ocagi_all_total + amt, 2)
@@ -687,18 +700,21 @@ def compute_summary(
                 "in_current_cycle": (cycle_start <= dt <= cycle_end)
             })
 
-    total_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes), 2)
-    # Tarihi henüz gelmemiş gelir, tarihi gelene kadar kalan paraya (cüzdana) katılmaz.
+    total_income = round(sum(float(i.get("amount") or 0) for i in visible_incomes), 2)
+    # Tarihi henüz gelmemiş gelir, gider ve kesinti, günü gelene kadar cüzdana işlenmez.
     wallet_income = round(
-        sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "") <= today_str), 2
+        sum(float(i.get("amount") or 0) for i in visible_incomes if i.get("date", "") <= today_str), 2
     )
-    monthly_income = round(sum(float(i.get("amount", 0)) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
+    monthly_income = round(sum(float(i.get("amount") or 0) for i in visible_incomes if i.get("date", "").startswith(month_prefix)), 2)
 
-    total_deductions = round(sum(float(d.get("amount", 0)) for d in visible_deductions), 2)
-    monthly_deductions = round(sum(float(d.get("amount", 0)) for d in visible_deductions if d.get("date", "").startswith(month_prefix)), 2)
+    total_deductions = round(sum(float(d.get("amount") or 0) for d in visible_deductions), 2)
+    wallet_deductions = round(
+        sum(float(d.get("amount") or 0) for d in visible_deductions if d.get("date", "") <= today_str), 2
+    )
+    monthly_deductions = round(sum(float(d.get("amount") or 0) for d in visible_deductions if d.get("date", "").startswith(month_prefix)), 2)
 
-    total_cc_debt = round(sum(float(c.get("remaining_debt", 0)) for c in visible_cards), 2)
-    total_cc_paid = round(sum(float(c.get("paid_amount", 0)) for c in visible_cards), 2)
+    total_cc_debt = round(sum(float(c.get("remaining_debt") or 0) for c in visible_cards), 2)
+    total_cc_paid = round(sum(float(c.get("paid_amount") or 0) for c in visible_cards), 2)
 
     hand_debt_total_tl = 0.0
     gold_debt_total_tl = 0.0
@@ -711,13 +727,13 @@ def compute_summary(
         g["budget"] = round(float(budgets.get(gid, 0) or 0), 2)
     for c in visible_cards:
         c["cycle_spend"] = round(sum(
-            float(e.get("total_price", 0)) for e in visible_expenses
+            float(e.get("total_price") or 0) for e in visible_expenses
             if e.get("card_id") == c.get("id") and cycle_start <= e.get("date", "") <= cycle_end
         ), 2)
 
     fx_rate_warnings: List[Dict[str, Any]] = []
     for hd in visible_hand_debts:
-        rem = float(hd.get("remaining_amount", 0))
+        rem = float(hd.get("remaining_amount") or 0)
         asset = hd.get("asset_type", "TRY")
         tl_val = compute_gold_or_fx_tl_value(asset, rem, prices)
         hand_debt_paid_tl += compute_hand_debt_paid_tl(hd)
@@ -760,9 +776,9 @@ def compute_summary(
                 archived_debt_paid_tl += tl_val
         archived_debt_paid_tl = round(archived_debt_paid_tl, 2)
 
-    aidat_unpaid_total = round(sum(float(a.get("amount", 0)) for a in raw_aidat if a.get("status") != "paid"), 2)
+    aidat_unpaid_total = round(sum(float(a.get("amount") or 0) for a in raw_aidat if a.get("status") != "paid"), 2)
     aidat_unpaid_count = sum(1 for a in raw_aidat if a.get("status") != "paid")
-    aidat_paid_total = round(sum(float(a.get("amount", 0)) for a in raw_aidat if a.get("status") == "paid"), 2)
+    aidat_paid_total = round(sum(float(a.get("amount") or 0) for a in raw_aidat if a.get("status") == "paid"), 2)
 
     # True Live Wallet Balance (Hesapta Kalan Para):
     # Giren (Açılış + Gelirler) - Hesaptan Anında Çıkan (Banka Kesintileri + Nakit/Debit Harcamalar + Kart Ödemeleri + Nakit Borç Ödemeleri)
@@ -783,7 +799,7 @@ def compute_summary(
     else:
         total_inflow = round(opening_balance + wallet_income, 2)
         total_cash_outflow = round(
-            total_deductions + cash_debit_expenses_all + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
+            wallet_deductions + wallet_cash_expenses + total_cc_paid + hand_debt_paid_tl + archived_debt_paid_tl,
             2,
         )
         wallet_balance = round(total_inflow - total_cash_outflow, 2)
@@ -819,7 +835,7 @@ def compute_summary(
             if rid in vis_by_receipt:
                 rc = copy.deepcopy(r)
                 rc["item_count"] = len(vis_by_receipt[rid])
-                rc["total_amount"] = round(sum(float(x.get("total_price", 0)) for x in vis_by_receipt[rid]), 2)
+                rc["total_amount"] = round(sum(float(x.get("total_price") or 0) for x in vis_by_receipt[rid]), 2)
                 visible_receipts.append(rc)
         safe_settings = {k: v for k, v in settings.items() if k != "users"}
         safe_settings["opening_balance"] = 0.0
@@ -845,6 +861,7 @@ def compute_summary(
         "aidat_ledger": raw_aidat,
         "settlements": raw_settlements,
         "custom_entries": [] if is_restricted else ledger.get("custom_entries", []),
+        "goals": [] if is_restricted else ledger.get("goals", []),
         # Tekrarlayan işlemler: güncel dönemde eklenip eklenmediği işaretli
         "recurring": [] if is_restricted else [
             {**r, "done_this_cycle": cur_start in r.get("applied_cycles", [])}

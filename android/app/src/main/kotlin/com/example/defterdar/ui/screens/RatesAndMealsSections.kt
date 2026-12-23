@@ -31,6 +31,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.parseQuantity
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -60,6 +62,7 @@ fun RatesSection(
     var usd by remember(snapshot.usd) { mutableStateOf(snapshot.usd.toString()) }
     var eur by remember(snapshot.eur) { mutableStateOf(snapshot.eur.toString()) }
     var saving by remember { mutableStateOf(false) }
+    var rateErr by remember { mutableStateOf("") }
     var fetchingLive by remember { mutableStateOf(false) }
     var liveMsg by remember { mutableStateOf("") }
 
@@ -163,20 +166,21 @@ fun RatesSection(
         item { RateEditPair("USD ($)", usd, { usd = it }, "EUR (€)", eur, { eur = it }) }
 
         item {
+            if (rateErr.isNotBlank()) Text(rateErr, style = DefterdarType.Caption, color = DefterdarColors.Danger)
             Button(
                 onClick = {
+                    val rates = (listOf(g24, g22, cey, yar, tam, cum).map(::parseMoney) + listOf(usd, eur).map(::parseQuantity))
+                        .map { it?.takeIf { v -> v >= 0.0 } }
+                    if (rates.any { it == null }) { rateErr = "Kurlardan biri geçerli bir sayı değil."; return@Button }
+                    rateErr = ""
+                    val r = rates.filterNotNull()
+                    if (saving) return@Button
+                    saving = true
                     scope.launch {
-                        saving = true
-                        onUpdateGoldPrices(
-                            g24.replace(",", ".").toDoubleOrNull() ?: snapshot.gram24,
-                            g22.replace(",", ".").toDoubleOrNull() ?: snapshot.gram22,
-                            cey.replace(",", ".").toDoubleOrNull() ?: snapshot.ceyrek,
-                            yar.replace(",", ".").toDoubleOrNull() ?: snapshot.yarim,
-                            tam.replace(",", ".").toDoubleOrNull() ?: snapshot.tam,
-                            cum.replace(",", ".").toDoubleOrNull() ?: snapshot.cumhuriyet,
-                            usd.replace(",", ".").toDoubleOrNull() ?: snapshot.usd,
-                            eur.replace(",", ".").toDoubleOrNull() ?: snapshot.eur
+                        val ok = onUpdateGoldPrices(
+                            r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]
                         )
+                        if (!ok) rateErr = DefterdarApi.errorOr("Kurlar kaydedilemedi. Bağlantıyı kontrol edin.")
                         saving = false
                     }
                 },

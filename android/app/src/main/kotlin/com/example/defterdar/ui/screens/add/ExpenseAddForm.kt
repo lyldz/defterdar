@@ -1,5 +1,6 @@
 package com.example.defterdar.ui.screens.add
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,7 @@ import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.formatMoney
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.motion.pressScale
+import com.example.defterdar.ui.parseMoney
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -77,11 +79,17 @@ fun ExpenseAddForm(
     var showExtraOptions by remember { mutableStateOf(false) }
     var pendingDuplicateConfirm by remember { mutableStateOf(false) }
 
-    val quickCategories = remember(snapshot.expenseCategories, snapshot.categoryUsage) {
-        val base = snapshot.expenseCategories.ifEmpty {
+    val quickCategories = remember(snapshot.expenseCategories, snapshot.hiddenCategories, snapshot.categoryUsage) {
+        val base = snapshot.pickableExpenseCategories.ifEmpty {
             listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Ulaşım", "Diğer")
         }
         base.sortedByDescending { snapshot.categoryUsage[it] ?: 0 }.take(6)
+    }
+
+    LaunchedEffect(snapshot.hiddenCategories, draft.expenseCategory) {
+        if (draft.expenseCategory in snapshot.hiddenCategories) {
+            draft.expenseCategory = quickCategories.firstOrNull { it !in snapshot.hiddenCategories } ?: "Diğer"
+        }
     }
 
     val recentMerchants = remember(snapshot.expenses) {
@@ -104,6 +112,7 @@ fun ExpenseAddForm(
         draft.expenseNote.trim().ifBlank { resolvedCategory() }
 
     fun performSaveExpense(cleanDate: String, amt: Double) {
+        if (draft.isSaving) return
         val effectiveCategory = resolvedCategory()
         val effectiveItemName = resolvedItemName()
         val effectiveMerchant = draft.expenseMerchant.trim().ifBlank { "Genel" }
@@ -112,8 +121,8 @@ fun ExpenseAddForm(
         val effectiveCardId = if (draft.expenseIsNakit) "" else draft.expenseCardId
         val effectivePaidBy = snapshot.viewerUserId.ifBlank { DefterdarApi.currentUserId }.ifBlank { "user_1" }
 
+        draft.isSaving = true
         saveScope.launch {
-            draft.isSaving = true
             errorMsg = ""
             val requestId = UUID.randomUUID().toString()
             val result = DefterdarApi.addExpenseWithResult(
@@ -154,6 +163,7 @@ fun ExpenseAddForm(
                 }
 
                 is ExpenseAddResult.Retryable -> {
+                    try {
                     OfflineOutbox.enqueue(
                         context = context,
                         requestId = requestId,
@@ -168,15 +178,21 @@ fun ExpenseAddForm(
                         cardId = effectiveCardId,
                         paidBy = effectivePaidBy
                     )
+                    } catch (e: java.io.IOException) {
+                        draft.isSaving = false
+                        errorMsg = "Harcama kaydedilemedi: cihaza yazılamadı. Boş alanı kontrol edin."
+                        return@launch
+                    }
                     val corruptNotice = OfflineOutbox.consumeCorruptWarning(context)
                     draft.isSaving = false
+                    val repeatNote = if (draft.expenseRepeat) " Tekrar kuralı çevrimdışı kaydedilemez." else ""
                     draft.clearExpenseAfterSave()
                     val queuedMsg = if (corruptNotice != null) {
                         "$corruptNotice Yeni harcama kuyruğa alındı."
                     } else {
                         "Sunucuya ulaşılamadı; harcama çevrimdışı kuyruğa alındı."
                     }
-                    onSaved(queuedMsg)
+                    onSaved(queuedMsg + repeatNote)
                 }
 
                 is ExpenseAddResult.Rejected -> {
@@ -188,7 +204,7 @@ fun ExpenseAddForm(
     }
 
     if (pendingDuplicateConfirm) {
-        val amt = draft.expenseAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
+        val amt = parseMoney(draft.expenseAmount) ?: 0.0
         val cleanDate = draft.expenseDate.ifBlank { todayIso() }.trim()
         AlertDialog(
             onDismissRequest = { pendingDuplicateConfirm = false },
@@ -246,7 +262,9 @@ fun ExpenseAddForm(
 
         // 2. Kategori düğmeleri + Tümü
         val displayCategories = remember(quickCategories, draft.expenseCategory) {
-            if (draft.expenseCategory.isNotBlank() && draft.expenseCategory !in quickCategories) {
+            if (draft.expenseCategory.isNotBlank() && draft.expenseCategory !in quickCategories &&
+                draft.expenseCategory !in snapshot.hiddenCategories
+            ) {
                 listOf(draft.expenseCategory) + quickCategories
             } else {
                 quickCategories
@@ -355,8 +373,8 @@ fun ExpenseAddForm(
                 enabled = !isSaving,
                 onClick = {
                     if (draft.isSaving) return@TextButton
+                    draft.isSaving = true
                     saveScope.launch {
-                        draft.isSaving = true
                         val ok = DefterdarApi.addExpense(
                             date = draft.expenseDate.ifBlank { todayIso() },
                             merchant = draft.expenseMerchant.ifBlank { "Market" },
@@ -368,7 +386,7 @@ fun ExpenseAddForm(
                             isTasOcagi = false
                         )
                         draft.isSaving = false
-                        if (ok) onSaved("1 Poşet eklendi.") else errorMsg = "Poşet eklenemedi."
+                        if (ok) onSaved("1 Poşet eklendi.") else errorMsg = DefterdarApi.errorOr("Poşet eklenemedi.")
                     }
                 }
             ) {
@@ -429,7 +447,7 @@ fun ExpenseAddForm(
             }
             Button(
                 onClick = {
-                    val amt = draft.expenseAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    val amt = parseMoney(draft.expenseAmount) ?: 0.0
                     val cleanDate = draft.expenseDate.ifBlank { todayIso() }.trim()
                     if (!isValidIsoDate(cleanDate)) {
                         errorMsg = "Tarih YYYY-AA-GG formatında olmalı."
@@ -439,18 +457,27 @@ fun ExpenseAddForm(
                         errorMsg = "Geçerli bir tutar girin."
                         return@Button
                     }
-                    if (isSaving) return@Button
+                    if (draft.isSaving) return@Button
                     val effectiveName = resolvedItemName()
-                    val hasDuplicate = snapshot.expenses.any {
-                        it.date == cleanDate &&
-                            abs(it.totalPrice - amt) < 0.01 &&
-                            (it.itemName.equals(effectiveName, ignoreCase = true) ||
-                                (draft.expenseMerchant.isNotBlank() && it.merchant.equals(draft.expenseMerchant.trim(), ignoreCase = true)))
-                    }
-                    if (hasDuplicate) {
-                        pendingDuplicateConfirm = true
-                    } else {
-                        performSaveExpense(cleanDate, amt)
+                    fun matches(date: String, total: Double, item: String, merchant: String) =
+                        date == cleanDate && abs(total - amt) < 0.01 &&
+                            (item.equals(effectiveName, ignoreCase = true) ||
+                                (draft.expenseMerchant.isNotBlank() && merchant.equals(draft.expenseMerchant.trim(), ignoreCase = true)))
+                    draft.isSaving = true // kontrol sürerken ikinci dokunuş yeni kayıt açmasın
+                    saveScope.launch {
+                        val pending = try {
+                            OfflineOutbox.pending(context)
+                        } catch (e: java.io.IOException) {
+                            emptyList() // kuyruk okunamazsa kayıt yine denenir
+                        }
+                        val hasDuplicate = snapshot.expenses.any { matches(it.date, it.totalPrice, it.itemName, it.merchant) } ||
+                            pending.any { matches(it.date, it.amount, it.itemName, it.merchant) }
+                        draft.isSaving = false
+                        if (hasDuplicate) {
+                            pendingDuplicateConfirm = true
+                        } else {
+                            performSaveExpense(cleanDate, amt)
+                        }
                     }
                 },
                 enabled = !isSaving,
@@ -473,7 +500,7 @@ fun ExpenseAddForm(
 
     if (showCategoryDialog) {
         CategoryPickerDialog(
-            categories = snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
+            categories = snapshot.pickableExpenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
             usage = snapshot.categoryUsage,
             selected = draft.expenseCategory,
             onPick = {

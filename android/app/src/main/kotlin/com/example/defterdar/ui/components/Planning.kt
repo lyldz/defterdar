@@ -12,12 +12,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.defterdar.R
 import com.example.defterdar.data.CategoryGroup
 import com.example.defterdar.data.RecurringItem
 import com.example.defterdar.ui.formatMoney
-import com.example.defterdar.ui.parseHexColor
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -25,8 +24,6 @@ import com.example.defterdar.ui.theme.DefterdarSurface
 import com.example.defterdar.ui.theme.DefterdarType
 import com.example.defterdar.ui.todayIso
 import kotlinx.coroutines.launch
-
-private fun plain(x: Double): String = java.math.BigDecimal.valueOf(x).stripTrailingZeros().toPlainString()
 
 /** Grup bütçeleri: harcanan / limit çubuğu; %80 ve üzeri kırmızı uyarı. */
 @Composable
@@ -73,7 +70,7 @@ fun BudgetCard(
     if (editing) {
         EditRecordSheet(
             title = "Dönemlik Bütçe Limitleri (0 = limit yok)",
-            fields = groups.map { EditField(it.id, it.name, plain(it.budget), EditKind.MONEY) },
+            fields = groups.map { EditField(it.id, it.name, plainNumber(it.budget), EditKind.MONEY) },
             onDismiss = { editing = false }
         ) { values -> onSaveBudgets(values.mapValues { (it.value as? Double) ?: 0.0 }) }
     }
@@ -86,7 +83,8 @@ fun RecurringCard(
     privacyMode: Boolean,
     currency: String,
     onApply: suspend (String, Double, String) -> Boolean,
-    onDelete: suspend (String) -> Boolean
+    onDelete: suspend (String) -> Boolean,
+    confirmBeforeDelete: Boolean = true
 ) {
     var applying by remember { mutableStateOf<RecurringItem?>(null) }
     var deleting by remember { mutableStateOf<RecurringItem?>(null) }
@@ -131,7 +129,7 @@ fun RecurringCard(
                         modifier = Modifier.defaultMinSize(minHeight = DefterdarSurface.MinTouchTarget)
                     ) { Text("Ekle", style = DefterdarType.Caption, fontWeight = FontWeight.Bold) }
                 }
-                IconButton(onClick = { deleting = r }, modifier = Modifier.size(DefterdarSurface.MinTouchTarget)) {
+                IconButton(onClick = { if (confirmBeforeDelete) deleting = r else scope.launch { onDelete(r.id) } }, modifier = Modifier.size(DefterdarSurface.MinTouchTarget)) {
                     Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Tekrarlayanı Sil", tint = DefterdarColors.Danger, modifier = Modifier.size(18.dp))
                 }
             }
@@ -143,7 +141,7 @@ fun RecurringCard(
     applying?.let { r ->
         EditRecordSheet(
             title = "${r.title} — bu dönem ekle",
-            fields = listOf(EditField("amount", "Tutar (bu seferlik)", plain(r.amount), EditKind.MONEY), EditField("date", "Tarih", todayIso(), EditKind.DATE)),
+            fields = listOf(EditField("amount", "Tutar (bu seferlik)", plainNumber(r.amount), EditKind.MONEY), EditField("date", "Tarih", todayIso(), EditKind.DATE)),
             onDismiss = { applying = null }
         ) { v -> onApply(r.id, (v["amount"] as? Double) ?: r.amount, (v["date"] as? String) ?: todayIso()) }
     }

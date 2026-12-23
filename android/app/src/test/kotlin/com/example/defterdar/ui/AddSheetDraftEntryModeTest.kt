@@ -31,4 +31,37 @@ class AddSheetDraftEntryModeTest {
         assertEquals(AddEntryKind.BILL, draft.activeKind)
         assertEquals(1, draft.billSub)
     }
+
+    @Test
+    fun incomeAddOpensIncomeTabInsteadOfDeduction() {
+        val draft = AddSheetDraft()
+        draft.incomeSub = 2
+        draft.applyEntryMode(3)
+        assertEquals(AddEntryKind.INCOME, draft.activeKind)
+        assertEquals(0, draft.incomeSub)
+        draft.incomeSub = 1
+        draft.applyEntryMode(3)
+        assertEquals(1, draft.incomeSub)
+    }
+
+    @Test
+    fun debtModesOpenMatchingDebtTab() {
+        val draft = AddSheetDraft()
+        draft.applyEntryMode(6)
+        assertEquals(AddEntryKind.DEBT, draft.activeKind)
+        assertEquals(1, draft.debtSub)
+        draft.applyEntryMode(4)
+        assertEquals(0, draft.debtSub)
+    }
+
+    @Test
+    fun midnight_movesUntouchedDatesButKeepsChosenOnes() {
+        val draft = AddSheetDraft()
+        draft.billDate = "2026-01-05"
+        draft.rollDefaultDates("2099-01-02")
+        assertEquals("2099-01-02", draft.expenseDate)
+        assertEquals("2099-01-02", draft.incomeDate)
+        assertEquals("2099-01", draft.aidatMonth)
+        assertEquals("2026-01-05", draft.billDate)
+    }
 }

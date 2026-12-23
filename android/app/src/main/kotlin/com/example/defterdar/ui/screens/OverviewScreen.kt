@@ -75,6 +75,7 @@ fun OverviewScreen(
     onOpenAnalysis: () -> Unit,
     onOpenBills: () -> Unit,
     onOpenDebts: () -> Unit,
+    onAddTasOcagi: () -> Unit,
     dismissedClosingCycleEnd: String? = null,
     onDismissClosing: () -> Unit = {}
 ) {
@@ -264,7 +265,7 @@ fun OverviewScreen(
 
             // 2. TEK UYARI (en fazla bir öncelikli satır)
             val alert = pickPrimaryAlert(
-                snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts,
+                snapshot, privacyMode, cur, onOpenBills, onOpenAnalysis, onOpenDebts, onAddTasOcagi,
                 dismissedClosingCycleEnd, onDismissClosing
             )
             if (alert != null) {
@@ -459,6 +460,7 @@ private fun pickPrimaryAlert(
     onOpenBills: () -> Unit,
     onOpenAnalysis: () -> Unit,
     onOpenDebts: () -> Unit,
+    onAddTasOcagi: () -> Unit,
     dismissedClosingCycleEnd: String?,
     onDismissClosing: () -> Unit
 ): OverviewAlert? {
@@ -482,7 +484,7 @@ private fun pickPrimaryAlert(
         return OverviewAlert(
             text = "Taş Ocağı bu dönem henüz girilmedi",
             isDanger = true,
-            onClick = onOpenDebts
+            onClick = onAddTasOcagi
         )
     }
     return null

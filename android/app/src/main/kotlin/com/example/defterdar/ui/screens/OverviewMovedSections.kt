@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.GoalItem
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.report.ReportExporter
@@ -51,6 +52,8 @@ import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.components.RecurringCard
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.parseOptionalMoney
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.DefterdarCorners
 import com.example.defterdar.ui.theme.DefterdarSpacing
@@ -226,11 +229,12 @@ fun PlanningSection(
                 currency = cur,
                 onCreateGoal = onCreateGoal,
                 onAddGoalProgress = onAddGoalProgress,
-                onDeleteGoal = onDeleteGoal
+                onDeleteGoal = onDeleteGoal,
+                confirmBeforeDelete = snapshot.settings.confirmBeforeDelete
             )
         }
         item { BudgetCard(snapshot.groups, privacyMode, cur, onSaveBudgets) }
-        item { RecurringCard(snapshot.recurring, privacyMode, cur, onApplyRecurring, onDeleteRecurring) }
+        item { RecurringCard(snapshot.recurring, privacyMode, cur, onApplyRecurring, onDeleteRecurring, snapshot.settings.confirmBeforeDelete) }
     }
 }
 
@@ -302,9 +306,11 @@ private fun GoalsSectionCard(
     currency: String,
     onCreateGoal: suspend (String, Double, Double, String) -> Boolean,
     onAddGoalProgress: suspend (String, Double) -> Boolean,
-    onDeleteGoal: suspend (String) -> Boolean
+    onDeleteGoal: suspend (String) -> Boolean,
+    confirmBeforeDelete: Boolean
 ) {
     val scope = rememberCoroutineScope()
+    var deletingGoal by remember { mutableStateOf<GoalItem?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var progressTarget by remember { mutableStateOf<GoalItem?>(null) }
 
@@ -380,7 +386,9 @@ private fun GoalsSectionCard(
                             TextButton(onClick = { progressTarget = g }) {
                                 Text("+ Birikim Ekle", style = DefterdarType.Caption, fontWeight = FontWeight.SemiBold, color = DefterdarColors.IncomeDark)
                             }
-                            TextButton(onClick = { scope.launch { onDeleteGoal(g.id) } }) {
+                            TextButton(onClick = {
+                                if (confirmBeforeDelete) deletingGoal = g else scope.launch { onDeleteGoal(g.id) }
+                            }) {
                                 Text("Sil", style = DefterdarType.Caption, color = DefterdarColors.DangerDark)
                             }
                         }
@@ -393,12 +401,25 @@ private fun GoalsSectionCard(
         }
     }
 
+    deletingGoal?.let { g ->
+        AlertDialog(
+            onDismissRequest = { deletingGoal = null },
+            title = { Text("Hedefi Sil", style = DefterdarType.Title) },
+            text = { Text("\"${g.title}\" hedefi ve biriken tutar bilgisi silinsin mi?") },
+            confirmButton = {
+                Button(onClick = { deletingGoal = null; scope.launch { onDeleteGoal(g.id) } }) { Text("Sil") }
+            },
+            dismissButton = { TextButton(onClick = { deletingGoal = null }) { Text("Vazgeç") } }
+        )
+    }
+
     if (showCreateDialog) {
         var title by remember { mutableStateOf("") }
         var targetStr by remember { mutableStateOf("") }
         var currentStr by remember { mutableStateOf("0") }
         var targetDate by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+        var err by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { if (!saving) showCreateDialog = false },
@@ -435,19 +456,22 @@ private fun GoalsSectionCard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (err.isNotBlank()) Text(err, style = DefterdarType.Caption, color = DefterdarColors.Danger)
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = !saving && title.isNotBlank() && (targetStr.replace(",", ".").toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = !saving && title.isNotBlank() && (parseMoney(targetStr) ?: 0.0) > 0.0 &&
+                        (parseOptionalMoney(currentStr) ?: -1.0) >= 0.0,
                     onClick = {
-                        val tAmt = targetStr.replace(",", ".").toDoubleOrNull() ?: return@Button
-                        val cAmt = currentStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        val tAmt = parseMoney(targetStr) ?: return@Button
+                        val cAmt = parseOptionalMoney(currentStr) ?: return@Button
+                        if (saving) return@Button
                         saving = true
                         scope.launch {
                             val ok = onCreateGoal(title.trim(), tAmt, cAmt, targetDate.trim())
                             saving = false
-                            if (ok) showCreateDialog = false
+                            if (ok) showCreateDialog = false else err = DefterdarApi.errorOr("Hedef oluşturulamadı.")
                         }
                     }
                 ) { Text(if (saving) "Kaydediliyor..." else "Oluştur") }
@@ -462,30 +486,35 @@ private fun GoalsSectionCard(
     if (activeGoal != null) {
         var addStr by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+        var err by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { if (!saving) progressTarget = null },
             title = { Text("${activeGoal.title} — Birikim Ekle", style = DefterdarType.Title) },
             text = {
-                OutlinedTextField(
-                    value = addStr,
-                    onValueChange = { addStr = it },
-                    label = { Text("Eklenecek Tutar ($currency)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column {
+                    OutlinedTextField(
+                        value = addStr,
+                        onValueChange = { addStr = it },
+                        label = { Text("Eklenecek Tutar ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (err.isNotBlank()) Text(err, style = DefterdarType.Caption, color = DefterdarColors.Danger)
+                }
             },
             confirmButton = {
                 Button(
-                    enabled = !saving && (addStr.replace(",", ".").toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = !saving && (parseMoney(addStr) ?: 0.0) > 0.0,
                     onClick = {
-                        val amt = addStr.replace(",", ".").toDoubleOrNull() ?: return@Button
+                        val amt = parseMoney(addStr) ?: return@Button
+                        if (saving) return@Button
                         saving = true
                         scope.launch {
                             val ok = onAddGoalProgress(activeGoal.id, amt)
                             saving = false
-                            if (ok) progressTarget = null
+                            if (ok) progressTarget = null else err = DefterdarApi.errorOr("Birikim eklenemedi.")
                         }
                     }
                 ) { Text(if (saving) "Ekleniyor..." else "Ekle") }

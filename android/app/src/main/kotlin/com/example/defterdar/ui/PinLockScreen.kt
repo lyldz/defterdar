@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +38,12 @@ import kotlinx.coroutines.launch
 
 private const val PREFS_NAME = "defterdar_prefs"
 private const val KEY_SERVER_URL = "server_url"
+internal const val KEY_PIN_LENGTH = "pin_length"
+internal const val KEY_USER2_ENABLED = "user2_enabled"
+
+/** PIN yalnız bilinen uzunlukta kendiliğinden gönderilir; iki kullanıcının uzunluğu farklı olabileceği için ✓ beklenir. */
+internal fun shouldAutoSubmitPin(length: Int, savedLength: Int, user2Enabled: Boolean): Boolean =
+    !user2Enabled && length == savedLength
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +93,11 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
             isSubmitting = false
             res.onSuccess {
                 BiometricHelper.savePinIfEnabled(context, enteredPin)
+                prefs.edit().putInt(KEY_PIN_LENGTH, enteredPin.length).apply()
                 onUnlockSuccess()
             }.onFailure { err ->
+                // PIN uzunluğu değişmiş olabilir: sonraki denemede ✓ beklenir
+                prefs.edit().remove(KEY_PIN_LENGTH).apply()
                 errorMsg = err.message ?: "Hatalı PIN kodu"
                 pin = ""
                 triggerPinErrorShake()
@@ -119,7 +127,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
         errorMsg = ""
         val next = pin + digit
         pin = next
-        if (next.length == 4) {
+        if (shouldAutoSubmitPin(next.length, prefs.getInt(KEY_PIN_LENGTH, 0), prefs.getBoolean(KEY_USER2_ENABLED, false))) {
             attemptLogin(next)
         }
     }
@@ -178,7 +186,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = "Giriş yapmak için PIN kodunuzu girin",
+                    text = "PIN kodunuzu girip ✓ tuşuna basın",
                     fontSize = 14.sp,
                     color = DefterdarColors.InkSecondary
                 )

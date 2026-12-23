@@ -25,12 +25,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.BuildConfig
+import com.example.defterdar.ui.KEY_PIN_LENGTH
 import com.example.defterdar.data.AppSettings
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.security.BiometricHelper
 import com.example.defterdar.ui.components.DefterdarCard
 import com.example.defterdar.ui.normalizeServerUrl
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.plainNumber
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.UpdateManager
@@ -51,7 +54,6 @@ fun SettingsScreen(
     initial: AppSettings,
     onSave: (AppSettings) -> Unit,
     onAddCategory: (group: String, name: String) -> Unit,
-    onSyncGitHub: () -> Unit,
     onReset: () -> Unit,
     onExport: () -> Unit,
     onImport: (String) -> Unit,
@@ -80,28 +82,43 @@ fun SettingsScreen(
     var isTestingServer by remember { mutableStateOf(false) }
     var serverTestOk by remember { mutableStateOf("") }
     var serverTestErr by remember { mutableStateOf("") }
-    var openingStr by remember(initial) { mutableStateOf(initial.openingBalance.toString()) }
-    var aidatStr by remember(initial) { mutableStateOf(initial.monthlyAidatAmount.toString()) }
+    var openingStr by remember(initial) { mutableStateOf(plainNumber(initial.openingBalance)) }
+    var aidatStr by remember(initial) { mutableStateOf(plainNumber(initial.monthlyAidatAmount)) }
     var autoLockStr by remember(initial) { mutableStateOf(initial.autoLockMinutes.toString()) }
     var sessionDaysStr by remember(initial) { mutableStateOf(initial.sessionMaxAgeDays.toString()) }
     var cycleDayStr by remember(initial) { mutableStateOf(initial.cycleStartDay.toString()) }
     var ocrEdgeStr by remember(initial) { mutableStateOf(initial.ocrTargetShortEdge.toString()) }
-    var toastMsStr by remember(initial) { mutableStateOf(initial.toastDurationMs.toString()) }
     var newCategoryName by remember { mutableStateOf("") }
     var newCategoryGroup by remember { mutableStateOf("expenses") }
     var showResetDialog by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
 
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             try {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                if (!text.isNullOrBlank()) onImport(text)
+                if (text.isNullOrBlank()) Toast.makeText(context, "Dosya boş.", Toast.LENGTH_SHORT).show()
+                else pendingImport = text
             } catch (e: Exception) {
                 Toast.makeText(context, "Dosya okunamadı: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    pendingImport?.let { json ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            containerColor = DefterdarColors.SurfaceCard,
+            title = { Text("Ayarları İçe Aktar", fontWeight = FontWeight.Bold) },
+            text = { Text("Mevcut ayarların üzerine dosyadaki ayarlar yazılsın mı? Muhasebe verileriniz değişmez.") },
+            confirmButton = {
+                Button(onClick = { pendingImport = null; onImport(json) }) { Text("İçe Aktar", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("İptal") } }
+        )
     }
 
     if (showResetDialog) {
@@ -362,15 +379,6 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = toastMsStr,
-                        onValueChange = { toastMsStr = it },
-                        label = { Text("Bildirim (ms)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
         }
@@ -386,16 +394,32 @@ fun SettingsScreen(
                             Toast.makeText(context, "Sunucu URL http:// veya https:// ile başlamalı.", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
+                        val opening = parseMoney(openingStr)
+                        val aidat = parseMoney(aidatStr)
+                        if (opening == null || aidat == null || aidat < 0.0) {
+                            Toast.makeText(context, "Başlangıç bakiyesi veya aidat tutarı geçersiz.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val invalidInputs = listOf(
+                            Triple("Otomatik kilit (1-60 dk)", autoLockStr, 1..60),
+                            Triple("Oturum süresi (1-30 gün)", sessionDaysStr, 1..30),
+                            Triple("Dönem başlangıç günü (1-31)", cycleDayStr, 1..31),
+                            Triple("OCR kenar (600-1600 px)", ocrEdgeStr, 600..1600)
+                        )
+                        val invalidField = firstInvalidNumber(invalidInputs)
+                        if (invalidField != null) {
+                            Toast.makeText(context, "$invalidField geçersiz.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         DefterdarApi.baseUrl = validUrl
                         prefs.edit().putString("server_url", validUrl).apply()
                         val updated = s.copy(
-                            openingBalance = openingStr.replace(",", ".").toDoubleOrNull() ?: s.openingBalance,
-                            monthlyAidatAmount = (aidatStr.replace(",", ".").toDoubleOrNull() ?: s.monthlyAidatAmount).coerceAtLeast(0.0),
-                            autoLockMinutes = (autoLockStr.toIntOrNull() ?: s.autoLockMinutes).coerceIn(1, 60),
-                            sessionMaxAgeDays = (sessionDaysStr.toIntOrNull() ?: s.sessionMaxAgeDays).coerceIn(1, 30),
-                            cycleStartDay = (cycleDayStr.toIntOrNull() ?: s.cycleStartDay).coerceIn(1, 31),
-                            ocrTargetShortEdge = (ocrEdgeStr.toIntOrNull() ?: s.ocrTargetShortEdge).coerceIn(600, 1600),
-                            toastDurationMs = (toastMsStr.toIntOrNull() ?: s.toastDurationMs).coerceIn(1500, 8000)
+                            openingBalance = opening,
+                            monthlyAidatAmount = aidat,
+                            autoLockMinutes = autoLockStr.trim().toInt(),
+                            sessionMaxAgeDays = sessionDaysStr.trim().toInt(),
+                            cycleStartDay = cycleDayStr.trim().toInt(),
+                            ocrTargetShortEdge = ocrEdgeStr.trim().toInt()
                         )
                         onSave(updated)
                     },
@@ -417,7 +441,6 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = newCategoryGroup == "expenses", onClick = { newCategoryGroup = "expenses" }, label = { Text("Harcama") })
                     FilterChip(selected = newCategoryGroup == "incomes", onClick = { newCategoryGroup = "incomes" }, label = { Text("Gelir") })
-                    FilterChip(selected = newCategoryGroup == "hand_debt_subtabs", onClick = { newCategoryGroup = "hand_debt_subtabs" }, label = { Text("Borç Sekmesi") })
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -457,16 +480,6 @@ fun SettingsScreen(
                 HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
                 Spacer(Modifier.height(12.dp))
 
-                Button(
-                    onClick = onSyncGitHub,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    Text("Private GitHub'a Yedekle", fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExport, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
                         Text("JSON Dışa Aktar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -786,6 +799,11 @@ fun SettingsScreen(
                             )
                             saving = false
                             res.onSuccess { msg ->
+                                if (u1Pin.isNotBlank() || u2Pin.isNotBlank()) {
+                                    // Cihazda saklanan eski PIN artık geçersiz olabilir
+                                    BiometricHelper.clearSavedPin(context)
+                                    prefs.edit().remove(KEY_PIN_LENGTH).apply()
+                                }
                                 showPinSheet = false
                                 onFeedback(msg)
                                 onRefreshLedger()
@@ -864,6 +882,7 @@ fun SettingsScreen(
                                         enabled = !busy && idx > 0,
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         onClick = {
+                                            val previous = workingList
                                             val next = workingList.toMutableList()
                                             val tmp = next[idx - 1]
                                             next[idx - 1] = next[idx]
@@ -871,8 +890,12 @@ fun SettingsScreen(
                                             workingList = next
                                             scope.launch {
                                                 busy = true
-                                                DefterdarApi.reorderCategories(manageGroup, next)
+                                                val ok = DefterdarApi.reorderCategories(manageGroup, next)
                                                 busy = false
+                                                if (!ok) {
+                                                    workingList = previous
+                                                    Toast.makeText(context, DefterdarApi.errorOr("Sıralama kaydedilemedi."), Toast.LENGTH_SHORT).show()
+                                                }
                                                 onRefreshLedger()
                                             }
                                         }
@@ -881,6 +904,7 @@ fun SettingsScreen(
                                         enabled = !busy && idx < workingList.lastIndex,
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         onClick = {
+                                            val previous = workingList
                                             val next = workingList.toMutableList()
                                             val tmp = next[idx + 1]
                                             next[idx + 1] = next[idx]
@@ -888,8 +912,12 @@ fun SettingsScreen(
                                             workingList = next
                                             scope.launch {
                                                 busy = true
-                                                DefterdarApi.reorderCategories(manageGroup, next)
+                                                val ok = DefterdarApi.reorderCategories(manageGroup, next)
                                                 busy = false
+                                                if (!ok) {
+                                                    workingList = previous
+                                                    Toast.makeText(context, DefterdarApi.errorOr("Sıralama kaydedilemedi."), Toast.LENGTH_SHORT).show()
+                                                }
                                                 onRefreshLedger()
                                             }
                                         }
@@ -905,6 +933,8 @@ fun SettingsScreen(
                                                 if (ok) {
                                                     hiddenSet = if (isHidden) hiddenSet - cat else hiddenSet + cat
                                                     onRefreshLedger()
+                                                } else {
+                                                    Toast.makeText(context, DefterdarApi.errorOr("Kategori güncellenemedi."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         }
@@ -946,3 +976,7 @@ private fun CleanToggleRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+/** Aralık dışı ya da sayı olmayan ilk ayar alanının adı; hepsi geçerliyse null. */
+internal fun firstInvalidNumber(fields: List<Triple<String, String, IntRange>>): String? =
+    fields.firstOrNull { (_, value, range) -> value.trim().toIntOrNull()?.let { it in range } != true }?.first

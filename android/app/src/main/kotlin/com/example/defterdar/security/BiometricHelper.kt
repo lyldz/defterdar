@@ -44,6 +44,10 @@ object BiometricHelper {
             .apply()
     }
 
+    fun clearSavedPin(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_BIO_PIN).apply()
+    }
+
     fun getSavedPin(context: Context): String? {
         if (!isEnabled(context)) return null
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

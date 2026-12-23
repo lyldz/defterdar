@@ -98,7 +98,7 @@ fun MoreHost(
                     currentPage = MorePage.SETTINGS_OCR_UI
                 }
                 HorizontalDivider(thickness = DefterdarSurface.DividerThickness, color = DefterdarColors.Divider)
-                MoreMenuRow("Kategoriler & Yedekleme", "Kategori yönetimi, GitHub yedeği ve JSON aktarımı") {
+                MoreMenuRow("Kategoriler & Yedekleme", "Kategori yönetimi ve JSON aktarımı") {
                     currentPage = MorePage.SETTINGS_CATEGORIES
                 }
             }

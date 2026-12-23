@@ -1,5 +1,6 @@
 package com.example.defterdar.ui.components
 
+import com.example.defterdar.data.DefterdarApi
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,6 +29,8 @@ import com.example.defterdar.ui.TransactionIconKind
 import com.example.defterdar.ui.TransactionIconResolver
 import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.motion.SheetSpringEnter
+import com.example.defterdar.ui.parseMoney
+import com.example.defterdar.ui.parseQuantity
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -267,7 +270,7 @@ fun CategoryPickerDialog(
 /** Tek tip düzenleme alanı tanımı (EditRecordSheet için). */
 data class EditField(val key: String, val label: String, val initial: String, val kind: EditKind = EditKind.TEXT)
 
-enum class EditKind { TEXT, MONEY, DATE, CHECK }
+enum class EditKind { TEXT, MONEY, QUANTITY, DATE, CHECK }
 
 /**
  * Gelir, kesinti, kart, borç ve aidat için ortak düzenleme sayfası.
@@ -319,7 +322,7 @@ fun EditRecordSheet(
                         value = values[f.key].orEmpty(),
                         onValueChange = { values[f.key] = it; err = "" },
                         label = { Text(f.label) },
-                        keyboardOptions = if (f.kind == EditKind.MONEY) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
+                        keyboardOptions = if (f.kind == EditKind.MONEY || f.kind == EditKind.QUANTITY) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -333,8 +336,8 @@ fun EditRecordSheet(
                     for (f in fields) {
                         val v = values[f.key].orEmpty().trim()
                         when (f.kind) {
-                            EditKind.MONEY -> {
-                                val d = v.replace(",", ".").toDoubleOrNull()
+                            EditKind.MONEY, EditKind.QUANTITY -> {
+                                val d = if (f.kind == EditKind.MONEY) parseMoney(v) else parseQuantity(v)
                                 if (d == null || d < 0.0) { err = "${f.label}: geçerli bir tutar girin."; return@Button }
                                 out[f.key] = d
                             }
@@ -346,11 +349,12 @@ fun EditRecordSheet(
                             EditKind.TEXT -> out[f.key] = v
                         }
                     }
+                    if (saving) return@Button
+                    saving = true
                     scope.launch {
-                        saving = true
                         val ok = onSave(out)
                         saving = false
-                        if (ok) onDismiss() else err = "Kaydedilemedi. Bağlantıyı kontrol edin."
+                        if (ok) onDismiss() else err = DefterdarApi.errorOr("Kaydedilemedi. Bağlantıyı kontrol edin.")
                     }
                 },
                 enabled = !saving,

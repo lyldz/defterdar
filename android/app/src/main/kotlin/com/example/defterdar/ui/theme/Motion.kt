@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.LocalContext
  * - Telefonda animasyon kapalıysa: hepsi anında (0 ms / snap)
  */
 object DefterdarMotion {
-    const val InstantMs = 0
     const val PressMs = 100
     const val TabMs = 200
     const val BalanceMs = 400
@@ -32,15 +31,9 @@ object DefterdarMotion {
     /** Düğmeye basıldığında hafif küçülme oranı. */
     const val ButtonPressedScale = 0.96f
 
-    /** İşlem satırında sağa/sola kaydırma eşiği. */
-    const val SwipeActionThresholdFraction = 0.28f
-
     /** Alttan paneller için sekmesiz (zıplamasız) yay parametreleri. */
     const val SheetDampingRatio = Spring.DampingRatioNoBouncy
     const val SheetStiffness = Spring.StiffnessMediumLow
-
-    fun duration(ms: Int, reducedMotion: Boolean): Int =
-        if (reducedMotion) InstantMs else ms
 
     fun <T> tabSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
         if (reducedMotion) snap() else tween(durationMillis = TabMs, easing = FastOutSlowInEasing)
